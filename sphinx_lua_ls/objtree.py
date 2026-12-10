@@ -84,6 +84,9 @@ class DocstringMixin:
     #: Additional options for `parsed_doctype`.
     inferred_doctype: str | None = None
 
+    #: Additional signatures for `parsed_signatures`.
+    inferred_signatures: list[str] = dataclasses.field(default_factory=list)
+
     @functools.cached_property
     def parsed_docstring(self) -> str | None:
         if not hasattr(self, "_parsed_docstring"):
@@ -102,11 +105,18 @@ class DocstringMixin:
             self._parse_docstring()
         return self._parsed_doctype
 
+    @functools.cached_property
+    def parsed_signatures(self) -> list[str]:
+        if not hasattr(self, "_parsed_signatures"):
+            self._parse_docstring()
+        return self._parsed_signatures
+
     def _parse_docstring(self):
         if not self.docstring:
             self._parsed_docstring = None
-            self._parsed_options = {}
+            self._parsed_options = self.inferred_options
             self._parsed_doctype = self.inferred_doctype
+            self._parsed_signatures = self.inferred_signatures
             return
 
         docs = self.docstring
@@ -197,6 +207,7 @@ class DocstringMixin:
     def _parse_options(self, docs: str):
         options: dict[str, str] = self.inferred_options
         doctype: str | None = self.inferred_doctype
+        signatures: list[str] = list(self.inferred_signatures)
 
         for match in re.finditer(
             r"^\s*\!doc(?P<type>type)?\s+(?P<value>.*)$", docs, flags=re.MULTILINE
@@ -209,10 +220,14 @@ class DocstringMixin:
                     name, arg = value.split(":", maxsplit=1)
                 else:
                     name, arg = value, ""
-                options[name.strip()] = arg.strip()
+                if name.strip() == "signature":
+                    signatures.append(arg.strip())
+                else:
+                    options[name.strip()] = arg.strip()
 
         self._parsed_options = options
         self._parsed_doctype = doctype
+        self._parsed_signatures = signatures
 
 
 @dataclass
@@ -692,6 +707,7 @@ class Parser:
         a.line = a.line if a.line is not None else b.line
         a.inferred_options.update(b.inferred_options)
         a.inferred_doctype = a.inferred_doctype or b.inferred_doctype
+        a.inferred_signatures = a.inferred_signatures or b.inferred_signatures
         a.using.extend(b.using)
 
         if not a.docstring:
@@ -1051,7 +1067,10 @@ class EmmyLuaParser(Parser):
                     value: str = tag["content"].strip()
                     if value:
                         [name, *args] = value.split(maxsplit=1)
-                        res.inferred_options[name.strip()] = "".join(args)
+                        if name == "signature":
+                            res.inferred_signatures.append("".join(args).strip())
+                        else:
+                            res.inferred_options[name.strip()] = "".join(args)
                 case "doctype":
                     res.inferred_doctype = tag["content"].strip()
                 case _:

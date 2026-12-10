@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added `@doc signature` for overriding rendered signatures from code ([#116]).
+
 ## [3.12.1] - 2026-09-08
 
 - Fixed encoding while reading doc.json ([#100] by [@vlazed]).
@@ -276,6 +278,7 @@ Initial release.
 ## [0.0.1] - 2025-03-09
 
 [#100]: https://github.com/sphinx-contrib/lua-ls/pull/100
+[#116]: https://github.com/sphinx-contrib/lua-ls/issues/116
 [#18]: https://github.com/sphinx-contrib/lua-ls/pull/18
 [#19]: https://github.com/sphinx-contrib/lua-ls/pull/19
 [#3]: https://github.com/sphinx-contrib/lua-ls/issues/3

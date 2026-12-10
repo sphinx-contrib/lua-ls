@@ -1,6 +1,6 @@
 import pytest
 
-from sphinx_lua_ls import utils
+from sphinx_lua_ls import domain, objtree, utils
 
 
 @pytest.mark.parametrize(
@@ -95,3 +95,49 @@ def test_separate_sig(sig, expected):
 )
 def test_parse_types(sig, expected):
     assert utils.parse_types(sig) == expected
+
+
+def test_signatures_from_docstring():
+    fn = objtree.Function(
+        docstring="Doc.\n!doc signature: (a: integer)\n!doc signature: <T>(x: T): T\n"
+    )
+    assert fn.parsed_signatures == ["(a: integer)", "<T>(x: T): T"]
+    assert "signature" not in fn.parsed_options
+    assert "!doc" not in (fn.parsed_docstring or "")
+
+
+def test_signatures_inferred_first():
+    fn = objtree.Function(docstring="!doc signature: (b)", inferred_signatures=["(a)"])
+    assert fn.parsed_signatures == ["(a)", "(b)"]
+
+
+def test_signatures_without_docstring():
+    fn = objtree.Function(
+        inferred_signatures=["(a)"], inferred_options={"special-members": ""}
+    )
+    assert fn.parsed_signatures == ["(a)"]
+    assert fn.parsed_options == {"special-members": ""}
+
+
+def test_function_body():
+    assert domain.LuaFunction.parse_signature_body("<T>(x: T): T") == (
+        [("T", "")],
+        [("x", "T")],
+        [("", "T")],
+    )
+
+
+def test_function_body_rejects_name():
+    with pytest.raises(ValueError):
+        domain.LuaFunction.parse_signature_body("foo(a)")
+
+
+def test_data_body_bare_type():
+    assert domain.LuaData.parse_signature_body("integer") == "integer"
+
+
+def test_class_body_bases():
+    assert domain.LuaClass.parse_signature_body("Base1, Base2")[1] == [
+        "Base1",
+        "Base2",
+    ]

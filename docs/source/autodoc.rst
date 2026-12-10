@@ -400,6 +400,9 @@ Autodoc directives
       .. lua:autofunction:: logging.getLogger(name: string? = ...): logging.Logger
          :no-index:
 
+   Signatures can also be overridden :ref:`from code comments <doc_comments>`.
+   Signatures given in directive arguments take precedence.
+
 .. rst:directive:: .. lua:autoindex:: module-name
 
    Creates a table that references all documented objects in the module ``module-name``.
@@ -461,6 +464,27 @@ formatted comments to your documentation.
          --- @type string
          foo = "bar!"
 
+      To override an object's signature, use ``@doc signature``. Its value
+      is everything that follows the object's name in a directive argument.
+      Multiple signatures render as overloads; they replace all generated signatures,
+      including ones added with ``@overload``:
+
+      .. code-block:: lua
+
+         --- Some function documentation...
+         ---
+         --- @doc signature (name: string): Logger
+         --- @doc signature (): Logger
+         function getLogger(...) end
+
+      Signatures of a class constructor also replace constructor signatures
+      in its class's signature.
+
+      Modules and tables can't have signature overrides. Note that EmmyLua
+      attaches ``@doc`` comments of a local variable that's returned from a module
+      to the module itself. For classes defined this way, override signatures
+      of their constructor instead.
+
       .. note::
 
          LuaLs-style ``!doc`` and ``!doctype`` comments are also supported.
@@ -493,5 +517,23 @@ formatted comments to your documentation.
          --- !doctype const
          --- @type string
          foo = "bar!"
+
+      To override an object's signature, use ``!doc signature``. Its value
+      is everything that follows the object's name in a directive argument.
+      Multiple signatures render as overloads; they replace all generated signatures,
+      including ones added with ``@overload``:
+
+      .. code-block:: lua
+
+         --- Some function documentation...
+         ---
+         --- !doc signature: (name: string): Logger
+         --- !doc signature: (): Logger
+         function getLogger(...) end
+
+      Signatures of a class constructor also replace constructor signatures
+      in its class's signature.
+
+      Modules and tables can't have signature overrides.
 
 .. _MySt: https://myst-parser.readthedocs.io/en/latest/index.html

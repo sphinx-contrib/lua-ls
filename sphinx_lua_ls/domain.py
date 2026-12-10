@@ -390,6 +390,11 @@ class LuaObject(
         return super().run()
 
     def parse_signature(self, sig: str) -> tuple[str, T]:
+        name, body = utils.separate_name_prefix(sig)
+        return name, self.parse_signature_body(body)
+
+    @staticmethod
+    def parse_signature_body(body: str) -> Any:
         raise NotImplementedError()
 
     def use_colon_path(self) -> bool:
@@ -648,13 +653,9 @@ class LuaFunction(
 
     """
 
-    def parse_signature(self, sig):
-        return self.parse_function_signature(sig)
-
     @staticmethod
-    def parse_function_signature(sig: str):
-        name, sig = utils.separate_name_prefix(sig)
-        generics, sig = utils.separate_paren_prefix(sig, ("<", ">"))
+    def parse_signature_body(body: str):
+        generics, sig = utils.separate_paren_prefix(body, ("<", ">"))
         params, returns = utils.separate_paren_prefix(sig)
 
         if returns and returns.startswith("->"):
@@ -667,7 +668,7 @@ class LuaFunction(
         if returns.startswith("(") and returns.endswith(")"):
             returns = returns[1:-1]
 
-        return name, (
+        return (
             utils.parse_types(generics, parsingFunctionParams=True),
             utils.parse_types(params, parsingFunctionParams=True),
             utils.parse_types(returns),
@@ -732,10 +733,9 @@ class LuaData(LuaObject[str]):
 
     """
 
-    def parse_signature(self, sig):
-        name, sig = utils.separate_name_prefix(sig)
-
-        return name, sig.strip()
+    @staticmethod
+    def parse_signature_body(body: str):
+        return body.strip()
 
     @utils.handle_signature_errors
     def handle_signature(
@@ -786,14 +786,13 @@ class LuaAlias(LuaObject[tuple[list[tuple[str, str]], str]]):
 
     allow_nesting = True
 
-    def parse_signature(self, sig):
-        name, sig = utils.separate_name_prefix(sig)
-
-        generics, sig = utils.separate_paren_prefix(sig, ("<", ">"))
+    @staticmethod
+    def parse_signature_body(body: str):
+        generics, sig = utils.separate_paren_prefix(body, ("<", ">"))
         if sig.startswith("=") or sig.startswith(":"):
             sig = sig[1:]
 
-        return name, (
+        return (
             utils.parse_types(generics, parsingFunctionParams=True),
             sig.strip(),
         )
@@ -857,10 +856,9 @@ class LuaClass(
 
     allow_nesting = True
 
-    def parse_signature(self, sig):
-        name, sig = utils.separate_name_prefix(sig)
-
-        generics, sig = utils.separate_paren_prefix(sig, ("<", ">"))
+    @staticmethod
+    def parse_signature_body(body: str):
+        generics, sig = utils.separate_paren_prefix(body, ("<", ">"))
 
         if sig.startswith("("):
             # This is a constructor.
@@ -877,7 +875,7 @@ class LuaClass(
             if returns.startswith("(") and returns.endswith(")"):
                 returns = returns[1:-1]
 
-            return name, (
+            return (
                 utils.parse_types(generics, parsingFunctionParams=True),
                 None,
                 utils.parse_types(params, parsingFunctionParams=True),
@@ -887,7 +885,7 @@ class LuaClass(
         if sig.startswith("=") or sig.startswith(":"):
             sig = sig[1:]
 
-        return name, (
+        return (
             utils.parse_types(generics, parsingFunctionParams=True),
             utils.separate_sig(sig),
             None,
@@ -970,14 +968,10 @@ class LuaTable(LuaObject[None]):
 
     allow_nesting = True
 
-    def parse_signature(self, sig):
-        sig = self.arguments[0]
-
-        name, sig = utils.separate_name_prefix(sig)
-        if sig:
+    @staticmethod
+    def parse_signature_body(body: str):
+        if body.strip():
             raise ValueError("unexpected symbols after table name")
-
-        return name, None
 
     @utils.handle_signature_errors
     def handle_signature(
