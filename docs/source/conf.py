@@ -1,6 +1,10 @@
 import datetime
+import pathlib
+import sys
 
 import sphinx_lua_ls
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent / "_ext"))
 
 project = "Sphinx-LuaLs"
 copyright = f"{datetime.date.today().year}, Tamika Nomara"
@@ -49,6 +53,6 @@ html_theme_options = {
 
 
 def setup(app):
-    from myst_parser._docs import MystLexer
+    from myst_lexer import MystLexer
 
     app.add_lexer("myst", MystLexer)
