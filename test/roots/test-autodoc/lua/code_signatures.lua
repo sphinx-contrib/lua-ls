@@ -42,4 +42,22 @@ function code_signatures.overridden(x) end
 --- @overload fun(z: string): integer
 function code_signatures.generatedOverload(a) end
 
+--- Description
+--- !doc signature: (a, b)
+--- !doc signature: (a, b, c) --(before v1.2.3)
+function code_signatures.annotated(a, b) end
+
+--- Description
+--- !doc signature: --(since v2)
+--- !doc signature: (a, b, c) --(before v1.2.3)
+--- @param a integer
+--- @param b integer
+function code_signatures.generatedPlusOld(a, b) end
+
+--- Description
+--- !doctype table
+--- !doc signature: --(since v2)
+--- @class code_signatures.annotatedTable
+code_signatures.annotatedTable = {}
+
 return code_signatures

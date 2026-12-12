@@ -3,11 +3,14 @@ from __future__ import annotations
 import functools
 import pathlib
 import re
+import typing
 
 import sphinx.config
 from docutils import nodes
 from sphinx import addnodes
 from sphinx.util import logging
+
+import sphinx_lua_ls.objtree
 
 logger = logging.getLogger("sphinx_lua_ls")
 
@@ -19,16 +22,32 @@ _OBJECT_NAME_RE = re.compile(r"^\s*(?P<name>[\w-]+)\s*")
 _PARAM_NAME_RE = re.compile(r"^\s*[\w-]+\s*$")
 
 
+class SigParam(typing.NamedTuple):
+    """
+    A name-type pair from a signature: a parameter, a return value, or a generic.
+
+    """
+
+    name: str
+    type: str
+
+
+def sig_params_from_objtree(
+    params: list[sphinx_lua_ls.objtree.Param],
+) -> list[SigParam]:
+    return [SigParam(p.name or "", p.type or "") for p in params]
+
+
 def handle_signature_errors(handler):
     @functools.wraps(handler)
-    def fn(self, sig: str, signode: addnodes.desc_signature):
+    def fn(self, sig, signode: addnodes.desc_signature):
         try:
             return handler(self, sig, signode)
         except ValueError as e:
             logger.warning(
                 "incorrect %s signature %r: %s",
                 self.objtype,
-                sig,
+                str(sig),
                 e,
                 type="lua-ls",
                 location=signode,
@@ -138,6 +157,37 @@ def separate_paren_prefix(
     return sig.strip(), ""
 
 
+def separate_annotation(sig: str) -> tuple[str, str]:
+    """
+    Separate a trailing ``--`` annotation from a signature.
+
+    """
+
+    depth = 0
+    in_str = False
+    str_c = ""
+    esc = False
+    for i, c in enumerate(sig):
+        if in_str:
+            if esc:
+                esc = False
+            elif c == str_c:
+                in_str = False
+            elif c == "\\":
+                esc = True
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth = max(depth - 1, 0)
+        elif c in "'\"`":
+            in_str = True
+            str_c = c
+        elif depth == 0 and sig.startswith("--", i):
+            return sig[:i].rstrip(), sig[i + 2 :].strip()
+
+    return sig, ""
+
+
 def separate_sig(sig: str, sep: str = ",", strip: bool = True) -> list[str]:
     """
     Separate a string by commas, ignoring commas within parens and string literals.
@@ -186,7 +236,7 @@ def separate_sig(sig: str, sep: str = ",", strip: bool = True) -> list[str]:
     return res
 
 
-def parse_types(sig: str, parsingFunctionParams: bool = False) -> list[tuple[str, str]]:
+def parse_types(sig: str, parsingFunctionParams: bool = False) -> list[SigParam]:
     """
     Parse sequence of type annotations separated by commas.
 
@@ -203,10 +253,10 @@ def parse_types(sig: str, parsingFunctionParams: bool = False) -> list[tuple[str
             len(elems) == 1 and not parsingFunctionParams
         ) or not _PARAM_NAME_RE.match(elems[0]):
             # A single type annotation.
-            res.append(("", ":".join(elems).strip()))
+            res.append(SigParam("", ":".join(elems).strip()))
         else:
             # A name and a type annotation.
-            res.append((elems[0].strip(), ":".join(elems[1:]).strip()))
+            res.append(SigParam(elems[0].strip(), ":".join(elems[1:]).strip()))
     return res
 
 

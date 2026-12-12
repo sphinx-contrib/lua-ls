@@ -400,8 +400,42 @@ Autodoc directives
       .. lua:autofunction:: logging.getLogger(name: string? = ...): logging.Logger
          :no-index:
 
+   When several signatures are given, a line with only the object's name
+   stands for its generated signatures. This way, you can add an overload
+   that's not present in code. Signatures can also have
+   :rst:dir:`annotations <lua:function>`; an annotation after a bare name
+   applies to all generated signatures:
+
+   .. tab-set::
+      :sync-group: lang
+
+      .. tab-item:: RST
+         :sync: rst
+
+         .. code-block:: rst
+
+            .. lua:autofunction:: logging.getLogger
+                                  logging.getLogger(name: string, level: integer): logging.Logger --(before v2.0)
+
+      .. tab-item:: Markdown
+         :sync: md
+
+         .. code-block:: myst
+
+            ```{eval-rst}
+            .. lua:autofunction:: logging.getLogger
+                                  logging.getLogger(name: string, level: integer): logging.Logger --(before v2.0)
+            ```
+
+   .. dropdown:: Example output
+
+      .. lua:autofunction:: logging.getLogger
+                            logging.getLogger(name: string, level: integer): logging.Logger --(before v2.0)
+         :no-index:
+
    Signatures can also be overridden :ref:`from code comments <doc_comments>`.
-   Signatures given in directive arguments take precedence.
+   Signatures given in directive arguments take precedence; a bare name
+   in directive arguments stands for signatures from code comments.
 
 .. rst:directive:: .. lua:autoindex:: module-name
 
@@ -477,10 +511,25 @@ formatted comments to your documentation.
          --- @doc signature (): Logger
          function getLogger(...) end
 
+      An empty ``@doc signature`` stands for generated signatures.
+      Signatures can also have :rst:dir:`annotations <lua:function>`;
+      an annotation after an empty signature applies to all generated signatures:
+
+      .. code-block:: lua
+
+         --- Some function documentation...
+         ---
+         --- @doc signature --(since v1.0)
+         --- @doc signature (name: string, level: integer): Logger --(before v2.0)
+         --- @param name string
+         --- @return Logger
+         function getLogger(name) end
+
       Signatures of a class constructor also replace constructor signatures
       in its class's signature.
 
-      Modules and tables can't have signature overrides. Note that EmmyLua
+      Modules can't have signature overrides; tables can only
+      have annotations. Note that EmmyLua
       attaches ``@doc`` comments of a local variable that's returned from a module
       to the module itself. For classes defined this way, override signatures
       of their constructor instead.
@@ -531,9 +580,24 @@ formatted comments to your documentation.
          --- !doc signature: (): Logger
          function getLogger(...) end
 
+      An empty ``!doc signature:`` stands for generated signatures.
+      Signatures can also have :rst:dir:`annotations <lua:function>`;
+      an annotation after an empty signature applies to all generated signatures:
+
+      .. code-block:: lua
+
+         --- Some function documentation...
+         ---
+         --- !doc signature: --(since v1.0)
+         --- !doc signature: (name: string, level: integer): Logger --(before v2.0)
+         --- @param name string
+         --- @return Logger
+         function getLogger(name) end
+
       Signatures of a class constructor also replace constructor signatures
       in its class's signature.
 
-      Modules and tables can't have signature overrides.
+      Modules can't have signature overrides; tables can only
+      have annotations.
 
 .. _MySt: https://myst-parser.readthedocs.io/en/latest/index.html

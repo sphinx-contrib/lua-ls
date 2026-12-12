@@ -26,6 +26,30 @@ def test_separate_paren_prefix(sig, expected):
 @pytest.mark.parametrize(
     ("sig", "expected"),
     [
+        ("foo(a, b, c) --(before v1.2.3)", ("foo(a, b, c)", "(before v1.2.3)")),
+        ("(a) -- since v2", ("(a)", "since v2")),
+        ("(a)", ("(a)", "")),
+        ("(a) --", ("(a)", "")),
+        ("--(x)", ("", "(x)")),
+        ("(a) --(x) -- y", ("(a)", "(x) -- y")),
+        ('(s: "--") --x', ('(s: "--")', "x")),
+        ("(s: '--')", ("(s: '--')", "")),
+        ('(s: "\\"--") --x', ('(s: "\\"--")', "x")),
+        ('["--"](a) --x', ('["--"](a)', "x")),
+        (
+            "(cb: fun() -> integer) -> integer --x",
+            ("(cb: fun() -> integer) -> integer", "x"),
+        ),
+        ("tbl --(since v2)", ("tbl", "(since v2)")),
+    ],
+)
+def test_separate_annotation(sig, expected):
+    assert utils.separate_annotation(sig) == expected
+
+
+@pytest.mark.parametrize(
+    ("sig", "expected"),
+    [
         ("", []),
         ("   ", []),
         ("a, b, c", ["a", "b", "c"]),
@@ -121,9 +145,11 @@ def test_signatures_without_docstring():
 
 def test_function_body():
     assert domain.LuaFunction.parse_signature_body("<T>(x: T): T") == (
-        [("T", "")],
-        [("x", "T")],
-        [("", "T")],
+        domain.FunctionSigData(
+            [utils.SigParam("T", "")],
+            [utils.SigParam("x", "T")],
+            [utils.SigParam("", "T")],
+        )
     )
 
 
@@ -133,11 +159,18 @@ def test_function_body_rejects_name():
 
 
 def test_data_body_bare_type():
-    assert domain.LuaData.parse_signature_body("integer") == "integer"
+    assert domain.LuaData.parse_signature_body("integer") == domain.DataSigData(
+        "integer"
+    )
 
 
 def test_class_body_bases():
-    assert domain.LuaClass.parse_signature_body("Base1, Base2")[1] == [
-        "Base1",
-        "Base2",
-    ]
+    assert domain.LuaClass.parse_signature_body("Base1, Base2") == domain.ClassSigData(
+        [], ["Base1", "Base2"]
+    )
+
+
+def test_class_body_ctor():
+    assert domain.LuaClass.parse_signature_body("(x: T)") == domain.FunctionSigData(
+        [], [utils.SigParam("x", "T")], []
+    )

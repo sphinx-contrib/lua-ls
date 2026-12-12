@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 - Added `@doc signature` for overriding rendered signatures from code ([#116]).
+- Added signature annotations: text after `--` in a signature renders after it ([#115]).
+- Changed `lua:auto*` directives: when several signatures are given, a line with only the
+  object's name now stands for its generated signatures instead of an empty one ([#115]).
+- Fixed autodoc leaving out the class from error messages and from names of modules nested
+  in a class.
 
 ## [3.12.1] - 2026-09-08
 
@@ -278,6 +283,7 @@ Initial release.
 ## [0.0.1] - 2025-03-09
 
 [#100]: https://github.com/sphinx-contrib/lua-ls/pull/100
+[#115]: https://github.com/sphinx-contrib/lua-ls/issues/115
 [#116]: https://github.com/sphinx-contrib/lua-ls/issues/116
 [#18]: https://github.com/sphinx-contrib/lua-ls/pull/18
 [#19]: https://github.com/sphinx-contrib/lua-ls/pull/19

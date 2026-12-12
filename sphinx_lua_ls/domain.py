@@ -13,7 +13,7 @@ import dataclasses
 import typing as _t
 from collections.abc import Set
 from dataclasses import dataclass
-from typing import Any, Callable, ClassVar, Generic, Iterator, TypeVar
+from typing import Any, Callable, ClassVar, Generic, Iterator, Sequence, TypeVar
 
 from docutils import nodes
 from docutils.parsers.rst import directives
@@ -42,6 +42,61 @@ _ = get_translation(MESSAGE_CATALOG_NAME)
 
 
 logger = logging.getLogger("sphinx_lua_ls")
+
+
+@dataclass(frozen=True)
+class Signature(Generic[T]):
+    """
+    A parsed signature. Lua directives accept these from `~LuaObject.get_signatures`
+    along with signature strings.
+
+    """
+
+    #: Signature text, shown if the signature can't be rendered.
+    source: str
+
+    #: Object name.
+    name: str
+
+    #: Data returned from `~LuaObject.parse_signature_body`.
+    data: T
+
+    #: Text rendered after the signature.
+    annotation: str = ""
+
+    #: If set, rendering fails with this message.
+    error: str | None = None
+
+    @staticmethod
+    def invalid(source: str, error: str) -> Signature[Any]:
+        return Signature(source, "", None, error=error)
+
+    def __str__(self) -> str:
+        return self.source
+
+
+@dataclass(frozen=True)
+class FunctionSigData:
+    generics: list[utils.SigParam]
+    params: list[utils.SigParam]
+    returns: list[utils.SigParam]
+
+
+@dataclass(frozen=True)
+class DataSigData:
+    type: str
+
+
+@dataclass(frozen=True)
+class AliasSigData:
+    generics: list[utils.SigParam]
+    type: str
+
+
+@dataclass(frozen=True)
+class ClassSigData:
+    generics: list[utils.SigParam]
+    bases: list[str]
 
 
 class _SigWriter:
@@ -97,6 +152,11 @@ class _SigWriter:
     def literal_char(self, txt: str):
         self._line += addnodes.desc_sig_literal_char(txt, txt)
 
+    def annotation(self, txt: str):
+        self._line += addnodes.desc_annotation(
+            txt, "", addnodes.desc_sig_space(), nodes.Text(txt)
+        )
+
     def typ(self, txt: str, inliner):
         self._line += addnodes.desc_type("", "", *utils.type_to_nodes(txt, inliner))
 
@@ -106,13 +166,13 @@ class _SigWriter:
 
     def params(
         self,
-        params: list[tuple[str, str]],
+        params: list[utils.SigParam],
         parens: tuple[str, str] | None,
         handle_optionals: bool,
         inliner,
     ):
         estimated_len = sum(
-            len(p[0]) + len(p[1]) + (1 if p[0] and p[1] else 0) for p in params
+            len(p.name) + len(p.type) + (1 if p.name and p.type else 0) for p in params
         ) + len(params)
         multiline = (
             self._maximum_signature_line_length is not None
@@ -151,6 +211,22 @@ class _SigWriter:
 
         if parens:
             self.punctuation(parens[1])
+
+    def function(self, data: FunctionSigData, inliner):
+        if data.generics:
+            self.params(data.generics, ("<", ">"), False, inliner)
+
+        self.params(data.params, ("(", ")"), True, inliner)
+
+        if data.returns:
+            self.punctuation(":")
+            self.space()
+            self.params(
+                data.returns,
+                ("(", ")") if any(p.name for p in data.returns) else None,
+                True,
+                inliner,
+            )
 
     def list(
         self,
@@ -389,9 +465,13 @@ class LuaObject(
         self.prepare_options()
         return super().run()
 
-    def parse_signature(self, sig: str) -> tuple[str, T]:
-        name, body = utils.separate_name_prefix(sig)
-        return name, self.parse_signature_body(body)
+    def get_signatures(self) -> Sequence[str | Signature[T]]:  # type: ignore
+        return super().get_signatures()
+
+    def parse_signature(self, sig: str) -> Signature[T]:
+        body, annotation = utils.separate_annotation(sig)
+        name, body = utils.separate_name_prefix(body)
+        return Signature(sig, name, self.parse_signature_body(body), annotation)
 
     @staticmethod
     def parse_signature_body(body: str) -> Any:
@@ -401,9 +481,13 @@ class LuaObject(
         return False
 
     def handle_signature_prefix(
-        self, sig: str, signode: addnodes.desc_signature
-    ) -> tuple[str, str, str, str, T]:
-        name, sigdata = self.parse_signature(sig)
+        self, sig: str | Signature[T], signode: addnodes.desc_signature
+    ) -> tuple[str, str, str, Signature[T]]:
+        if isinstance(sig, str):
+            sig = self.parse_signature(sig)
+        if sig.error is not None:
+            raise ValueError(sig.error)
+        name = sig.name
 
         modname = self.options.get("module", self.env.ref_context.get("lua:module", ""))
         if "module" in self.options:
@@ -435,7 +519,7 @@ class LuaObject(
         signode["fullname"] = fullname
         signode["lua:domain_name"] = prefix + descname
 
-        sig_prefix = self.get_signature_prefix(sig, sigdata)
+        sig_prefix = self.get_signature_prefix(sig)
         if sig_prefix:
             signode += addnodes.desc_annotation("", "", *sig_prefix)
 
@@ -451,10 +535,10 @@ class LuaObject(
         else:
             signode += addnodes.desc_name(descname, descname)
 
-        return fullname, modname, classname, name, sigdata
+        return fullname, modname, classname, sig
 
     def get_signature_prefix(
-        self, signature: str, sigdata: T, filter_options: set[str] | None = None
+        self, sig: Signature[T], filter_options: set[str] | None = None
     ) -> list[nodes.Node]:
         prefix = []
 
@@ -507,7 +591,7 @@ class LuaObject(
     def add_target_and_index(
         self,
         name: tuple[str, str, str, str],
-        sig: str,
+        sig: str | Signature[T],
         signode: addnodes.desc_signature,
     ) -> None:
         fullname, modname, classname, objname = name
@@ -641,11 +725,7 @@ class LuaObject(
         return self.lua_domain.config.maximum_signature_line_length
 
 
-class LuaFunction(
-    LuaObject[
-        tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]
-    ]
-):
+class LuaFunction(LuaObject[FunctionSigData]):
     """
     Everything that looks like a function: functions, methods, static and class methods.
 
@@ -654,7 +734,7 @@ class LuaFunction(
     """
 
     @staticmethod
-    def parse_signature_body(body: str):
+    def parse_signature_body(body: str) -> FunctionSigData:
         generics, sig = utils.separate_paren_prefix(body, ("<", ">"))
         params, returns = utils.separate_paren_prefix(sig)
 
@@ -668,7 +748,7 @@ class LuaFunction(
         if returns.startswith("(") and returns.endswith(")"):
             returns = returns[1:-1]
 
-        return (
+        return FunctionSigData(
             utils.parse_types(generics, parsingFunctionParams=True),
             utils.parse_types(params, parsingFunctionParams=True),
             utils.parse_types(returns),
@@ -676,34 +756,18 @@ class LuaFunction(
 
     @utils.handle_signature_errors
     def handle_signature(
-        self, sig: str, signode: addnodes.desc_signature
+        self, sig: str | Signature[FunctionSigData], signode: addnodes.desc_signature
     ) -> tuple[str, str, str, str]:
-        (
-            fullname,
-            modname,
-            classname,
-            name,
-            (generics, args, returns),
-        ) = self.handle_signature_prefix(sig, signode)
+        fullname, modname, classname, parsed = self.handle_signature_prefix(
+            sig, signode
+        )
 
         sw = _SigWriter(signode, self.maximum_signature_line_length)
+        sw.function(parsed.data, self.state.inliner)
+        if parsed.annotation:
+            sw.annotation(parsed.annotation)
 
-        if generics:
-            sw.params(generics, ("<", ">"), False, self.state.inliner)
-
-        sw.params(args, ("(", ")"), True, self.state.inliner)
-
-        if returns:
-            sw.punctuation(":")
-            sw.space()
-            sw.params(
-                returns,
-                ("(", ")") if any(n for (n, _) in returns) else None,
-                True,
-                self.state.inliner,
-            )
-
-        return fullname, modname, classname, name
+        return fullname, modname, classname, parsed.name
 
     def needs_arg_list(self) -> bool:
         return True
@@ -711,10 +775,8 @@ class LuaFunction(
     def use_colon_path(self) -> bool:
         return self.objtype in ("method", "classmethod")
 
-    def get_signature_prefix(
-        self, signature: str, sigdata, filter_options=None
-    ) -> list[nodes.Node]:
-        prefix = super().get_signature_prefix(signature, sigdata, filter_options)
+    def get_signature_prefix(self, sig, filter_options=None) -> list[nodes.Node]:
+        prefix = super().get_signature_prefix(sig, filter_options)
         if self.objtype not in ("function", "method"):
             prefix.extend(
                 [
@@ -725,7 +787,7 @@ class LuaFunction(
         return prefix
 
 
-class LuaData(LuaObject[str]):
+class LuaData(LuaObject[DataSigData]):
     """
     Variables and other things that have type annotations in their signature.
 
@@ -734,19 +796,20 @@ class LuaData(LuaObject[str]):
     """
 
     @staticmethod
-    def parse_signature_body(body: str):
-        return body.strip()
+    def parse_signature_body(body: str) -> DataSigData:
+        return DataSigData(body.strip())
 
     @utils.handle_signature_errors
     def handle_signature(
-        self, sig: str, signode: addnodes.desc_signature
+        self, sig: str | Signature[DataSigData], signode: addnodes.desc_signature
     ) -> tuple[str, str, str, str]:
-        fullname, modname, classname, name, typ = self.handle_signature_prefix(
+        fullname, modname, classname, parsed = self.handle_signature_prefix(
             sig, signode
         )
 
         sw = _SigWriter(signode, self.maximum_signature_line_length)
 
+        typ = parsed.data.type
         if typ:
             if typ.startswith("="):
                 sw.space()
@@ -760,12 +823,13 @@ class LuaData(LuaObject[str]):
             sw.space()
             sw.typ(typ, self.state.inliner)
 
-        return fullname, modname, classname, name
+        if parsed.annotation:
+            sw.annotation(parsed.annotation)
 
-    def get_signature_prefix(
-        self, signature: str, sigdata, filter_options=None
-    ) -> list[nodes.Node]:
-        prefix = super().get_signature_prefix(signature, sigdata, filter_options)
+        return fullname, modname, classname, parsed.name
+
+    def get_signature_prefix(self, sig, filter_options=None) -> list[nodes.Node]:
+        prefix = super().get_signature_prefix(sig, filter_options)
         if self.objtype not in ("data", "attribute"):
             prefix.extend(
                 [
@@ -776,7 +840,7 @@ class LuaData(LuaObject[str]):
         return prefix
 
 
-class LuaAlias(LuaObject[tuple[list[tuple[str, str]], str]]):
+class LuaAlias(LuaObject[AliasSigData]):
     """
     Type aliases and other things that have type assignments in their signature.
 
@@ -787,45 +851,42 @@ class LuaAlias(LuaObject[tuple[list[tuple[str, str]], str]]):
     allow_nesting = True
 
     @staticmethod
-    def parse_signature_body(body: str):
+    def parse_signature_body(body: str) -> AliasSigData:
         generics, sig = utils.separate_paren_prefix(body, ("<", ">"))
         if sig.startswith("=") or sig.startswith(":"):
             sig = sig[1:]
 
-        return (
+        return AliasSigData(
             utils.parse_types(generics, parsingFunctionParams=True),
             sig.strip(),
         )
 
     @utils.handle_signature_errors
     def handle_signature(
-        self, sig: str, signode: addnodes.desc_signature
+        self, sig: str | Signature[AliasSigData], signode: addnodes.desc_signature
     ) -> tuple[str, str, str, str]:
-        (
-            fullname,
-            modname,
-            classname,
-            name,
-            (generics, typ),
-        ) = self.handle_signature_prefix(sig, signode)
+        fullname, modname, classname, parsed = self.handle_signature_prefix(
+            sig, signode
+        )
 
         sw = _SigWriter(signode, self.maximum_signature_line_length)
 
-        if generics:
-            sw.params(generics, ("<", ">"), False, self.state.inliner)
+        if parsed.data.generics:
+            sw.params(parsed.data.generics, ("<", ">"), False, self.state.inliner)
 
-        if typ:
+        if parsed.data.type:
             sw.space()
             sw.punctuation("=")
             sw.space()
-            sw.typ(typ, self.state.inliner)
+            sw.typ(parsed.data.type, self.state.inliner)
 
-        return fullname, modname, classname, name
+        if parsed.annotation:
+            sw.annotation(parsed.annotation)
 
-    def get_signature_prefix(
-        self, signature: str, sigdata, filter_options=None
-    ) -> list[nodes.Node]:
-        prefix = super().get_signature_prefix(signature, sigdata, filter_options)
+        return fullname, modname, classname, parsed.name
+
+    def get_signature_prefix(self, sig, filter_options=None) -> list[nodes.Node]:
+        prefix = super().get_signature_prefix(sig, filter_options)
         prefix.extend(
             [
                 addnodes.desc_sig_keyword("", self.objtype),
@@ -835,16 +896,7 @@ class LuaAlias(LuaObject[tuple[list[tuple[str, str]], str]]):
         return prefix
 
 
-class LuaClass(
-    LuaObject[
-        tuple[
-            list[tuple[str, str]],
-            list[str] | None,
-            list[tuple[str, str]] | None,
-            list[tuple[str, str]] | None,
-        ]
-    ]
-):
+class LuaClass(LuaObject[ClassSigData | FunctionSigData]):
     """
     Classes and other things that have base types in their signature.
 
@@ -857,87 +909,59 @@ class LuaClass(
     allow_nesting = True
 
     @staticmethod
-    def parse_signature_body(body: str):
+    def parse_signature_body(body: str) -> ClassSigData | FunctionSigData:
         generics, sig = utils.separate_paren_prefix(body, ("<", ">"))
 
         if sig.startswith("("):
             # This is a constructor.
-
-            params, returns = utils.separate_paren_prefix(sig)
-
-            if returns and returns.startswith("->"):
-                returns = returns[2:].lstrip()
-            if returns and returns.startswith(":"):
-                returns = returns[1:].lstrip()
-            elif returns:
-                raise ValueError("incorrect function return type")
-
-            if returns.startswith("(") and returns.endswith(")"):
-                returns = returns[1:-1]
-
-            return (
-                utils.parse_types(generics, parsingFunctionParams=True),
-                None,
-                utils.parse_types(params, parsingFunctionParams=True),
-                utils.parse_types(returns),
-            )
+            return LuaFunction.parse_signature_body(body)
 
         if sig.startswith("=") or sig.startswith(":"):
             sig = sig[1:]
 
-        return (
+        return ClassSigData(
             utils.parse_types(generics, parsingFunctionParams=True),
             utils.separate_sig(sig),
-            None,
-            None,
         )
 
     @utils.handle_signature_errors
     def handle_signature(
-        self, sig: str, signode: addnodes.desc_signature
+        self,
+        sig: str | Signature[ClassSigData | FunctionSigData],
+        signode: addnodes.desc_signature,
     ) -> tuple[str, str, str, str]:
-        (
-            fullname,
-            modname,
-            classname,
-            name,
-            (generics, bases, params, returns),
-        ) = self.handle_signature_prefix(sig, signode)
+        fullname, modname, classname, parsed = self.handle_signature_prefix(
+            sig, signode
+        )
 
         sw = _SigWriter(signode, self.maximum_signature_line_length)
 
-        if generics:
-            sw.params(generics, ("<", ">"), False, self.state.inliner)
+        data = parsed.data
+        if isinstance(data, FunctionSigData):
+            sw.function(data, self.state.inliner)
+        else:
+            if data.generics:
+                sw.params(data.generics, ("<", ">"), False, self.state.inliner)
 
-        if bases:
-            if self.collected_bases is None:
-                self.collected_bases = [utils.normalize_name(base) for base in bases]
+            if data.bases:
+                if self.collected_bases is None:
+                    self.collected_bases = [
+                        utils.normalize_name(base) for base in data.bases
+                    ]
 
-            sw.punctuation(":")
-            sw.space()
-            sw.list(bases, None, self.state.inliner)
+                sw.punctuation(":")
+                sw.space()
+                sw.list(data.bases, None, self.state.inliner)
 
-        if params is not None:
-            sw.params(params, ("(", ")"), True, self.state.inliner)
+        if parsed.annotation:
+            sw.annotation(parsed.annotation)
 
-        if returns:
-            sw.punctuation(":")
-            sw.space()
-            sw.params(
-                returns,
-                ("(", ")") if any(n for (n, _) in returns) else None,
-                True,
-                self.state.inliner,
-            )
+        return fullname, modname, classname, parsed.name
 
-        return fullname, modname, classname, name
-
-    def get_signature_prefix(
-        self, signature: str, sigdata, filter_options=None
-    ) -> list[nodes.Node]:
-        if sigdata[2] is not None:
+    def get_signature_prefix(self, sig, filter_options=None) -> list[nodes.Node]:
+        if isinstance(sig.data, FunctionSigData):
             # This is a constructor.
-            prefix = super().get_signature_prefix(signature, sigdata, set())
+            prefix = super().get_signature_prefix(sig, set())
             prefix.extend(
                 [
                     addnodes.desc_sig_keyword("", self.objtype),
@@ -948,9 +972,7 @@ class LuaClass(
             )
         else:
             # This is a class.
-            prefix = super().get_signature_prefix(
-                signature, sigdata, {"async", "abstract", "virtual"}
-            )
+            prefix = super().get_signature_prefix(sig, {"async", "abstract", "virtual"})
             prefix.extend(
                 [
                     addnodes.desc_sig_keyword("", self.objtype),
@@ -969,24 +991,26 @@ class LuaTable(LuaObject[None]):
     allow_nesting = True
 
     @staticmethod
-    def parse_signature_body(body: str):
+    def parse_signature_body(body: str) -> None:
         if body.strip():
             raise ValueError("unexpected symbols after table name")
 
     @utils.handle_signature_errors
     def handle_signature(
-        self, sig: str, signode: addnodes.desc_signature
+        self, sig: str | Signature[None], signode: addnodes.desc_signature
     ) -> tuple[str, str, str, str]:
-        fullname, modname, classname, name, _ = self.handle_signature_prefix(
+        fullname, modname, classname, parsed = self.handle_signature_prefix(
             sig, signode
         )
 
-        return fullname, modname, classname, name
+        if parsed.annotation:
+            sw = _SigWriter(signode, self.maximum_signature_line_length)
+            sw.annotation(parsed.annotation)
 
-    def get_signature_prefix(
-        self, signature: str, sigdata, filter_options=None
-    ) -> list[nodes.Node]:
-        prefix = super().get_signature_prefix(signature, sigdata, filter_options)
+        return fullname, modname, classname, parsed.name
+
+    def get_signature_prefix(self, sig, filter_options=None) -> list[nodes.Node]:
+        prefix = super().get_signature_prefix(sig, filter_options)
         if self.objtype not in ("table",):
             prefix.extend(
                 [

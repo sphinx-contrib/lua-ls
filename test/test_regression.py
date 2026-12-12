@@ -3,6 +3,7 @@ import sys
 
 import pytest
 from bs4 import BeautifulSoup
+from sphinx import addnodes
 
 
 @pytest.mark.sphinx("html", testroot="doc")
@@ -16,6 +17,7 @@ from bs4 import BeautifulSoup
         "src/inherited.html",
         "src/modules.html",
         "src/refs.html",
+        "src/signature_annotations.html",
     ],
 )
 def test_regression(app, src, file_regression):
@@ -30,6 +32,34 @@ def test_regression(app, src, file_regression):
         extension=".html",
         encoding="utf8",
     )
+
+
+@pytest.mark.sphinx("html", testroot="doc")
+@pytest.mark.test_params(shared_result="test_regression")
+def test_signature_annotations(app):
+    app.build()
+    assert "signature_annotations" not in app.warning.getvalue()
+
+    path = pathlib.Path(app.outdir) / "src/signature_annotations.html"
+    soup = BeautifulSoup(path.read_text("utf8"), "html.parser")
+    texts = [
+        " ".join(node.get_text().split())
+        for node in soup.select("div.regression dt .property")
+    ]
+    for expected in ["(before v1.2.3)", "since v2", "(deprecated)", "(since v2)"]:
+        assert expected in texts
+    assert not any(t.startswith("--") or t == "" for t in texts)
+
+    doctree = app.env.get_doctree("src/signature_annotations")
+    wrapped = [
+        n
+        for n in doctree.findall(addnodes.desc_signature)
+        if n.get("is_multiline") and "(before v1.2.3)" in n.astext()
+    ]
+    assert wrapped
+    for sig in wrapped:
+        assert all(isinstance(c, addnodes.desc_signature_line) for c in sig.children)
+        assert isinstance(sig[-1][-1], addnodes.desc_annotation)
 
 
 @pytest.mark.sphinx("html", testroot="intersphinx")
@@ -74,8 +104,10 @@ def test_intersphinx(app, ver):
         (
             "src/signature_errors.html",
             [
-                "table signature_errors.tbl can't have signature overrides",
+                "incorrect table signature '(x)': unexpected symbols after table name",
                 "module signature_errors can't have signature overrides",
+                "lua:autodata can't be used on function signature_errors.Cls.method",
+                "module signature_errors.Cls.sub can't have signature overrides",
             ],
         ),
     ],
@@ -156,6 +188,80 @@ def test_code_signatures_keep_inherited_members(app):
     content = child.parent.find("dd")
     assert content
     assert "method" in content.get_text()
+
+
+def _signatures(app, fullname: str) -> list[str]:
+    doctree = app.env.get_doctree("src/code_signatures")
+    return [
+        " ".join(sig.astext().split())
+        for sig in doctree.findall(addnodes.desc_signature)
+        if sig.get("fullname") == fullname
+    ]
+
+
+def _check_code_signature_annotations(app, generated: list[str]):
+    assert _signatures(app, "code_signatures.annotated") == [
+        "code_signatures.annotated(a, b)",
+        "code_signatures.annotated(a, b, c) (before v1.2.3)",
+    ]
+    assert _signatures(app, "code_signatures.generatedPlusOld") == [
+        "code_signatures.generatedPlusOld(a: integer, b: integer) (since v2)",
+        "code_signatures.generatedPlusOld(a, b, c) (before v1.2.3)",
+    ]
+    assert _signatures(app, "code_signatures.generatedOverload") == [
+        *generated,
+        *generated,
+        "code_signatures.generatedOverload(old) (before v1.2.3)",
+        *[f"{sig} (since v2)" for sig in generated],
+        *[f"{sig} (since v2)" for sig in generated],
+    ]
+    assert _signatures(app, "code_signatures.overridden") == [
+        "code_signatures.overridden(fromCode)",
+        "code_signatures.overridden(fromDirective)",
+        "code_signatures.overridden(fromDirective) (since v2)",
+        "code_signatures.overridden(fromCode)",
+        "code_signatures.overridden(fromDirective)",
+    ]
+    assert _signatures(app, "code_signatures.data") == [
+        "code_signatures.data: integer",
+        "code_signatures.data: integer (since v2)",
+    ]
+
+
+@pytest.mark.sphinx("html", testroot="autodoc")
+@pytest.mark.test_params(shared_result="test_autodoc_regression")
+def test_code_signatures_annotations(app):
+    app.build()
+    # LuaLS doesn't report `@overload` here.
+    _check_code_signature_annotations(
+        app, ["code_signatures.generatedOverload(a: integer)"]
+    )
+    assert _signatures(app, "code_signatures.annotatedTable") == [
+        "code_signatures.annotatedTable (since v2)",
+    ]
+
+
+@pytest.mark.sphinx("html", testroot="autodoc-emmylua")
+@pytest.mark.test_params(shared_result="test_autodoc_regression_emmylua")
+def test_code_signatures_annotations_emmylua(app):
+    app.build()
+    _check_code_signature_annotations(
+        app,
+        [
+            "code_signatures.generatedOverload(a: integer)",
+            "code_signatures.generatedOverload(z: string): integer",
+        ],
+    )
+    assert _signatures(app, "code_signatures.--verbose") == [
+        "code_signatures.--verbose(x: integer)",
+    ]
+    assert _signatures(app, "code_signatures.--output") == [
+        "code_signatures.--output: string",
+    ]
+    ctor = _signatures(app, "code_signatures.AnnotatedCtor")
+    assert any(sig.endswith("(x: integer) (since v2)") for sig in ctor)
+    assert any(sig.endswith("(s: string) (before v1.2.3)") for sig in ctor)
+    assert "AnnotatedCtor" not in app.warning.getvalue()
 
 
 @pytest.mark.sphinx("html", testroot="autodoc-settings")

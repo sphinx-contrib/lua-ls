@@ -80,4 +80,34 @@ function code_signatures.BadCtorSig:__init(x) end
 --- @class code_signatures.ChildSig: code_signatures.CtorSig
 code_signatures.ChildSig = {}
 
+--- Description
+--- @doc signature (a, b)
+--- @doc signature (a, b, c) --(before v1.2.3)
+function code_signatures.annotated(a, b) end
+
+--- Description
+--- @param a integer
+--- @param b integer
+--- @doc signature --(since v2)
+--- @doc signature (a, b, c) --(before v1.2.3)
+function code_signatures.generatedPlusOld(a, b) end
+
+--- Description
+--- @class code_signatures.AnnotatedCtor
+code_signatures.AnnotatedCtor = {}
+
+--- Ctor description
+--- @param x integer
+--- @doc signature --(since v2)
+--- @doc signature (s: string) --(before v1.2.3)
+function code_signatures.AnnotatedCtor:__init(x) end
+
+--- Description
+--- @param x integer
+code_signatures["--verbose"] = function(x) end
+
+--- Description
+--- @type string
+code_signatures["--output"] = ""
+
 return code_signatures

@@ -170,6 +170,43 @@ Objects
 
          Insert a value into an array.
 
+   Signatures of all directives can end with an annotation, separated
+   by ``--``. Annotations are rendered after the signature as-is,
+   which is useful for noting versions:
+
+   .. tab-set::
+      :sync-group: lang
+
+      .. tab-item:: RST
+         :sync: rst
+
+         .. code-block:: rst
+
+            .. lua:function:: table.insert<T>(array: T[], item: T): integer
+                              table.insert<T>(array: T[], index: integer, item: T): integer --(since v1.2)
+
+               Insert a value into an array.
+
+      .. tab-item:: Markdown
+         :sync: md
+
+         .. code-block:: myst
+
+            ```{eval-rst}
+            .. lua:function:: table.insert<T>(array: T[], item: T): integer
+                              table.insert<T>(array: T[], index: integer, item: T): integer --(since v1.2)
+
+               Insert a value into an array.
+            ```
+
+   .. dropdown:: Example output
+
+      .. lua:function:: table.insert<T>(array: T[], item: T): integer
+                        table.insert<T>(array: T[], index: integer, item: T): integer --(since v1.2)
+         :no-index:
+
+         Insert a value into an array.
+
 .. rst:directive:: .. lua:class:: name<generics>: bases
                    .. lua:class:: name<generics>(param: type): type
 

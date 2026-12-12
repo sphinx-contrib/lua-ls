@@ -14,6 +14,7 @@ from typing import Any, Callable, ClassVar, Type, cast
 import docutils.nodes
 import docutils.statemachine
 import sphinx.addnodes
+import sphinx.directives
 import sphinx.util
 from docutils.parsers.rst import directives
 from sphinx.util.docutils import SphinxDirective
@@ -24,6 +25,13 @@ import sphinx_lua_ls.domain
 import sphinx_lua_ls.inherited
 import sphinx_lua_ls.objtree
 from sphinx_lua_ls import utils
+from sphinx_lua_ls.domain import (
+    AliasSigData,
+    ClassSigData,
+    DataSigData,
+    FunctionSigData,
+    Signature,
+)
 from sphinx_lua_ls.objtree import Kind, Object, Visibility
 
 # Dirty hack =(
@@ -31,10 +39,14 @@ from sphinx_lua_ls.objtree import Kind, Object, Visibility
 _FIX_FLAKY_ALIAS_TESTS = "_LUA_LS_FIX_FLAKY_ALIAS_TESTS" in os.environ
 
 
-def _parse_overload(sig: str):
+def _parse_overload_signature(name: str, overload: str) -> Signature[Any]:
     # Overloads look like `fun(...)`, their name is discarded.
-    _, body = utils.separate_name_prefix(sig)
-    return sphinx_lua_ls.domain.LuaFunction.parse_signature_body(body)
+    try:
+        _, body = utils.separate_name_prefix(overload)
+        data = sphinx_lua_ls.domain.LuaFunction.parse_signature_body(body)
+    except ValueError as e:
+        return Signature.invalid(overload, str(e))
+    return Signature(overload, name, data)
 
 
 def _iter_children(
@@ -259,7 +271,7 @@ class AutodocUtilsMixin(sphinx_lua_ls.domain.LuaContextManagerMixin):
         if root.kind is None:
             what = root.__class__.__name__.lower()
             modname = self.env.ref_context.get("lua:module")
-            classname = self.env.ref_context.get("lua:classname")
+            classname = self.env.ref_context.get("lua:class")
             fullname = ".".join(filter(None, [modname, classname, name]))
             raise self.error(
                 f"{what} {fullname} can't have !doctype {root.parsed_doctype}"
@@ -270,23 +282,13 @@ class AutodocUtilsMixin(sphinx_lua_ls.domain.LuaContextManagerMixin):
         ):
             what = root.parsed_doctype or root.kind.value
             modname = self.env.ref_context.get("lua:module")
-            classname = self.env.ref_context.get("lua:classname")
+            classname = self.env.ref_context.get("lua:class")
             fullname = ".".join(filter(None, [modname, classname, name]))
             msg = f"lua:auto{doctype_override} can't be used on {what} {fullname}. please, "
             if root.get_kind(doctype_override) is not None:
                 msg += f"either set !doctype {doctype_override} for {fullname}, or "
             msg += f"use lua:auto{what} instead"
             raise self.error(msg)
-
-        if signature_override is None and root.parsed_signatures:
-            signature_override = list(root.parsed_signatures)
-        if signature_override is not None and root.kind in (Kind.Module, Kind.Table):
-            modname = self.env.ref_context.get("lua:module")
-            classname = self.env.ref_context.get("lua:class")
-            fullname = ".".join(filter(None, [modname, classname, name]))
-            raise self.error(
-                f"{root.kind.value} {fullname} can't have signature overrides"
-            )
 
         match root.kind:
             case Kind.Data:
@@ -326,11 +328,14 @@ class AutodocUtilsMixin(sphinx_lua_ls.domain.LuaContextManagerMixin):
         doctype_override: str | None = None,
         signature_override: list[str] | None = None,
     ):
-        if top_level:
-            modname = self.env.ref_context.get("lua:module")
-            classname = self.env.ref_context.get("lua:classname")
-            fullname = ".".join(filter(None, [modname, classname, name]))
+        modname = self.env.ref_context.get("lua:module")
+        classname = self.env.ref_context.get("lua:class")
+        fullname = ".".join(filter(None, [modname, classname, name]))
 
+        if signature_override or root.parsed_signatures:
+            raise self.error(f"module {fullname} can't have signature overrides")
+
+        if top_level:
             return self._create_directive(
                 fullname, LuaModule, "lua:module", root, top_level, signature_override
             ).run()
@@ -704,23 +709,46 @@ class AutodocDirectiveMixin(AutodocUtilsMixin):
 
 
 class AutodocObjectMixin(AutodocDirectiveMixin, sphinx_lua_ls.domain.LuaObject[Any]):
-    def get_signatures(self) -> list[str]:
-        if self.signature_override is not None:
-            return self.signature_override
-        else:
-            return self.make_signatures()
+    def get_signatures(self) -> list[Signature[Any]]:
+        signatures = self.make_signatures()
+        signatures = self._apply_signature_overrides(
+            signatures, self.root.parsed_signatures, self.parse_signature_body
+        )
+        return self._apply_signature_overrides(
+            signatures, self.signature_override, self.parse_signature_body
+        )
 
-    def make_signatures(self) -> list[str]:
-        return self.arguments
-
-    def parse_signature(self, sig: str) -> tuple[str, Any]:
-        if self.signature_override is not None:
-            return self.arguments[0], self.parse_signature_body(sig)
-        else:
-            return self.parse_made_signature(sig)
-
-    def parse_made_signature(self, sig: str) -> tuple[str, Any]:
+    def make_signatures(self) -> list[Signature[Any]]:
         raise NotImplementedError()
+
+    def _apply_signature_overrides(
+        self,
+        signatures: list[Signature[Any]],
+        overrides: list[str] | None,
+        parse_body: Callable[[str], Any],
+    ) -> list[Signature[Any]]:
+        # The first override without a body stands for the given signatures,
+        # and passes its annotation to them.
+        if not overrides:
+            return signatures
+        name = self.arguments[0]
+        result: list[Signature[Any]] = []
+        for override in overrides:
+            body, annotation = utils.separate_annotation(override)
+            if body:
+                try:
+                    data = parse_body(body)
+                except ValueError as e:
+                    result.append(Signature.invalid(override, str(e)))
+                else:
+                    result.append(Signature(override, name, data, annotation))
+            else:
+                result.extend(
+                    dataclasses.replace(sig, annotation=sig.annotation or annotation)
+                    for sig in signatures
+                )
+                signatures = []
+        return result
 
     def transform_content(self, content_node: sphinx.addnodes.desc_content) -> None:
         fullname = self.names[-1][0] if self.names else None
@@ -733,23 +761,18 @@ class AutodocObjectMixin(AutodocDirectiveMixin, sphinx_lua_ls.domain.LuaObject[A
 
 
 class LuaFunction(AutodocObjectMixin, sphinx_lua_ls.domain.LuaFunction):
-    def make_signatures(self) -> list[str]:
+    def make_signatures(self) -> list[Signature[Any]]:
         assert isinstance(self.root, sphinx_lua_ls.objtree.Function)
-        return super().make_signatures() + self.root.overloads
-
-    def parse_made_signature(self, sig):
-        if sig == self.arguments[0]:
-            assert isinstance(self.root, sphinx_lua_ls.objtree.Function)
-            return (
-                sig,
-                (
-                    [(p.name or "", p.type or "") for p in self.root.generics],
-                    [(p.name or "", p.type or "") for p in self.root.params],
-                    [(p.name or "", p.type or "") for p in self.root.returns],
-                ),
-            )
-        else:
-            return self.arguments[0], _parse_overload(sig)
+        name = self.arguments[0]
+        data = FunctionSigData(
+            utils.sig_params_from_objtree(self.root.generics),
+            utils.sig_params_from_objtree(self.root.params),
+            utils.sig_params_from_objtree(self.root.returns),
+        )
+        return [
+            Signature(name, name, data),
+            *(_parse_overload_signature(name, o) for o in self.root.overloads),
+        ]
 
     def transform_content(self, content_node: sphinx.addnodes.desc_content) -> None:
         assert isinstance(self.root, sphinx_lua_ls.objtree.Function)
@@ -833,38 +856,39 @@ class LuaFunction(AutodocObjectMixin, sphinx_lua_ls.domain.LuaFunction):
 
 
 class LuaData(AutodocObjectMixin, sphinx_lua_ls.domain.LuaData):
-    def parse_made_signature(self, sig):
-        return (
-            self.arguments[0],
-            self.root.type if isinstance(self.root, sphinx_lua_ls.objtree.Data) else "",
-        )
+    def make_signatures(self) -> list[Signature[Any]]:
+        name = self.arguments[0]
+        if isinstance(self.root, sphinx_lua_ls.objtree.Data):
+            return [Signature(name, name, DataSigData(self.root.type))]
+        else:
+            return [Signature(name, name, DataSigData(""))]
 
 
 class LuaTable(AutodocObjectMixin, sphinx_lua_ls.domain.LuaTable):
-    def parse_made_signature(self, sig):
-        return (self.arguments[0], None)
+    def make_signatures(self) -> list[Signature[Any]]:
+        name = self.arguments[0]
+        return [Signature(name, name, None)]
 
 
 class LuaAlias(AutodocObjectMixin, sphinx_lua_ls.domain.LuaAlias):
-    def parse_made_signature(self, sig):
+    def make_signatures(self) -> list[Signature[Any]]:
+        name = self.arguments[0]
         if isinstance(self.root, sphinx_lua_ls.objtree.Alias):
             if _FIX_FLAKY_ALIAS_TESTS:
-                return self.arguments[0], ([], "__alias_base_type")
-            return self.arguments[0], (
-                [(p.name or "", p.type or "") for p in self.root.generics],
-                self.root.type,
-            )
+                data = AliasSigData([], "__alias_base_type")
+            else:
+                generics = utils.sig_params_from_objtree(self.root.generics)
+                data = AliasSigData(generics, self.root.type)
         elif isinstance(self.root, sphinx_lua_ls.objtree.Enum):
-            return self.arguments[0], (
-                [(p.name or "", p.type or "") for p in self.root.generics],
-                "",
-            )
+            generics = utils.sig_params_from_objtree(self.root.generics)
+            data = AliasSigData(generics, "")
         else:
             assert False
+        return [Signature(name, name, data)]
 
 
 class LuaClass(AutodocObjectMixin, sphinx_lua_ls.domain.LuaClass):
-    def get_signatures(self) -> list[str]:
+    def get_signatures(self) -> list[Signature[Any]]:
         assert isinstance(self.root, sphinx_lua_ls.objtree.Class)
 
         self.collected_bases = self.root.bases
@@ -884,74 +908,56 @@ class LuaClass(AutodocObjectMixin, sphinx_lua_ls.domain.LuaClass):
 
         return super().get_signatures()
 
-    def make_signatures(self) -> list[str]:
+    def make_signatures(self) -> list[Signature[Any]]:
         assert isinstance(self.root, sphinx_lua_ls.objtree.Class)
+
+        name = self.arguments[0]
+        generics = utils.sig_params_from_objtree(self.root.generics)
 
         signatures = []
 
         class_signature_from = self.options.get("class-signature", "both")
 
         if self.options.get("class-doc-from", "both") == "separate":
-            signatures.append(self.arguments[0])
-            self.print_bases = class_signature_from != "ctor"
+            bases = self.root.bases if class_signature_from != "ctor" else []
+            signatures.append(Signature(name, name, ClassSigData(generics, bases)))
         else:
             if class_signature_from in ("both", "bases") or (
                 class_signature_from == "minimal"
                 and (self.root.bases or not self.constructor_sig)
             ):
-                signatures.append(self.arguments[0])
-                self.print_bases = True
+                data = ClassSigData(generics, self.root.bases)
+                signatures.append(Signature(name, name, data))
 
             if class_signature_from == "ctor" or (
                 class_signature_from in ("minimal", "both") and self.constructor_sig
             ):
-                self.ctor_signatures = self._make_ctor_signatures()
-                signatures.extend(self.ctor_signatures)
+                signatures.extend(self._make_ctor_signatures())
 
         return signatures
 
-    def _make_ctor_signatures(self) -> dict[str, Callable[[], Any]]:
-        # Keys are shown by Sphinx when parsing fails; parsing is lazy,
-        # so that errors become per-signature warnings.
-
+    def _make_ctor_signatures(self) -> list[Signature[Any]]:
+        name = self.arguments[0]
         ctor = self.constructor_sig
-        LuaFunction = sphinx_lua_ls.domain.LuaFunction
 
         if ctor is None:
-            return {"": lambda: ([], [], [])}
-        elif ctor.parsed_signatures:
-            return {
-                sig: functools.partial(LuaFunction.parse_signature_body, sig)
-                for sig in ctor.parsed_signatures
-            }
-        else:
-            return {
-                "": lambda: (
-                    [(p.name or "", p.type or "") for p in ctor.generics],
-                    [(p.name or "", p.type or "") for p in ctor.params],
-                    [(p.name or "", p.type or "") for p in ctor.returns],
-                ),
-                **{
-                    overload: functools.partial(_parse_overload, overload)
-                    for overload in ctor.overloads
-                },
-            }
+            return [Signature(name, name, FunctionSigData([], [], []))]
 
-    def parse_made_signature(self, sig):
-        assert isinstance(self.root, sphinx_lua_ls.objtree.Class)
-
-        if sig == self.arguments[0]:
-            # Bases
-            return sig, (
-                [(p.name or "", p.type or "") for p in self.root.generics],
-                self.root.bases if self.print_bases else [],
-                None,
-                None,
-            )
-        else:
-            # Ctor
-            generics, params, returns = self.ctor_signatures[sig]()
-            return self.arguments[0], (generics, None, params, returns)
+        data = FunctionSigData(
+            utils.sig_params_from_objtree(ctor.generics),
+            utils.sig_params_from_objtree(ctor.params),
+            utils.sig_params_from_objtree(ctor.returns),
+        )
+        signatures = [
+            Signature(name, name, data),
+            *(_parse_overload_signature(name, o) for o in ctor.overloads),
+        ]
+        # Ctor signatures from code are parsed as functions, not as classes.
+        return self._apply_signature_overrides(
+            signatures,
+            ctor.parsed_signatures,
+            sphinx_lua_ls.domain.LuaFunction.parse_signature_body,
+        )
 
     def transform_content(self, content_node: sphinx.addnodes.desc_content):
         assert isinstance(self.root, sphinx_lua_ls.objtree.Class)
@@ -1094,7 +1100,10 @@ class AutoObjectDirective(AutodocUtilsMixin):
         has_signature_overrides = False
         name = None
         for sig in self.get_signatures():
-            sig_name, sig_rest = utils.separate_name_prefix(sig)
+            body, annotation = utils.separate_annotation(sig)
+            sig_name, sig_rest = utils.separate_name_prefix(body)
+            if annotation:
+                sig_rest = f"{sig_rest} --{annotation}"
             signatures.append(sig_rest)
             if sig_rest:
                 has_signature_overrides = True
@@ -1134,7 +1143,7 @@ class AutoObjectDirective(AutodocUtilsMixin):
             self.pop_context()
 
     def get_signatures(self) -> list[str]:
-        return sphinx_lua_ls.domain.LuaObject.get_signatures(self)  # type: ignore
+        return sphinx.directives.ObjectDescription.get_signatures(self)  # type: ignore
 
     def get_root(self, name: str) -> tuple[Object, str, str, str]:
         modname = self.options.get("module", self.env.ref_context.get("lua:module"))
