@@ -5,9 +5,9 @@ Wrapper around the Lua-LS executable; able to download lua-ls if it's not instal
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import json
-import math
 import os
 import pathlib
 import platform
@@ -18,9 +18,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import typing as _t
 
 import github
+import github.Auth
+import github.GitReleaseAsset
 import requests
 import requests.adapters
 import urllib3
@@ -312,37 +315,51 @@ class SphinxProgressReporter(DefaultProgressReporter):
         _logger.info(msg, nonl=True, type="lua-ls")
 
 
+_NULL_REPORTER = ProgressReporter()
+
+
 def resolve(
     *,
     backend: _t.Literal["emmylua", "luals"],
-    min_version: str | None,
-    max_version: str | None,
-    skip_versions: list[str] | None,
+    version: str | None = None,
+    min_version: str | None = None,
+    max_version: str | None = "__auto__",
+    skip_versions: list[str] | None = None,
     cache_path: _PathLike | None = None,
     quiet: bool = True,
     env: dict[str, str] | None = None,
     cwd: _PathLike | None = None,
     install: bool = True,
-    reporter: ProgressReporter = ProgressReporter(),
+    reporter: ProgressReporter = _NULL_REPORTER,
     timeout: int = 15,
-    retry: _t.Optional[urllib3.Retry] = None,
-):
+    retry: urllib3.Retry | None = None,
+    auth: github.Auth.Auth | None = None,
+) -> LuaLs:
     """
     Find a system LuaLs/EmmyLua installation or download it from GitHub.
 
-    If language server is not installed, or it's outdated, try to download it
-    and install it into `cache_path`.
+    A pre-installed language server is used if its version fits. Otherwise,
+    use the newest suitable version from `cache_path`, or download it there.
 
     :param backend:
         which language server to use.
-    :param cache_path:
-        path where LuaLs binaries should be downloaded to.
+    :param version:
+        exact version to use. Can't be combined with `min_version`,
+        `max_version` or `skip_versions`.
     :param min_version:
-        minimal LuaLs version required.
+        minimal version required. Defaults to 3.0.0 for LuaLs
+        and 0.11.0 for EmmyLua.
     :param max_version:
-        maximal LuaLs version required. Version is not limited is `None`.
+        version must be lower than this one. Defaults to 4.0.0 for LuaLs
+        and 2.0.0 for EmmyLua. Version is not limited if `None`.
     :param skip_versions:
-        list of known broken versions.
+        list of known broken versions. ``"3.16"`` skips all ``3.16.x``
+        releases. Defaults to known broken releases.
+    :param cache_path:
+        directory where language servers are downloaded to, see
+        :func:`default_cache_path` for the default. It must be used only
+        by Sphinx-LuaLs: versions that weren't used for 30 days, and leftovers
+        of interrupted downloads, are removed from it.
     :param quiet:
         if true (default), any output from the LuaLs binary is hidden.
     :param env:
@@ -361,6 +378,10 @@ def resolve(
         retry policy for reading from GitHub and downloading releases.
         The default retry polity uses exponential backoff
         to avoid rate limiting.
+    :param auth:
+        authentication method for downloading releases from GitHub.
+        If set to `None`, uses ``$GITHUB_TOKEN`` if it's set. Otherwise,
+        requests to GitHub's API will be rate limited.
     :return:
         resolved LuaLs installation.
     :raises LuaLsError:
@@ -368,46 +389,26 @@ def resolve(
 
     """
 
-    if cache_path is None:
-        cache_path = default_cache_path()
-    else:
-        cache_path = pathlib.Path(cache_path)
-    cache_path = cache_path.expanduser().resolve()
-
-    _logger.debug("using cache path: %s", cache_path, type="lua-ls")
+    tool = _TOOLS[backend]
+    spec = _VersionSpec.make(tool, version, min_version, max_version, skip_versions)
 
     if retry is None:
         retry = urllib3.Retry(10, backoff_factor=0.1)
 
-    if min_version is None:
-        if backend == "luals":
-            min_version = "3.0.0"
-        else:
-            min_version = "0.11.0"
-    if max_version == "__auto__":
-        if backend == "luals":
-            max_version = "4.0.0"
-        else:
-            max_version = "2.0.0"
-    if skip_versions is None:
-        if backend == "luals":
-            skip_versions = KNOWN_BROKEN_LUA_LS_RELEASES
-        else:
-            skip_versions = KNOWN_BROKEN_EMMYLUA_RELEASES
+    path = _get_path(env)
 
     reporter.start()
     try:
-        bin_path, path = _check_and_install(
-            backend,
-            min_version,
-            max_version,
-            skip_versions,
+        bin_path = _check_and_install(
+            tool,
+            spec,
             cache_path,
-            _get_path(env),
+            path,
             install,
             reporter,
             timeout,
             retry,
+            auth,
         )
     finally:
         reporter.finish(*sys.exc_info())
@@ -426,14 +427,21 @@ def default_cache_path() -> pathlib.Path:
     """
     Return default path where LuaLs binaries should be downloaded to.
 
-    Currently it is equal to ``pathlib.Path(tempfile.gettempdir()) / "python_lua_ls_cache"``.
+    This is ``$LUA_LS_CACHE_PATH`` if it's set. Otherwise, it's ``sphinx-lua-ls``
+    in the user's cache directory, which is ``$XDG_CACHE_HOME`` if it's set,
+    ``%LOCALAPPDATA%`` on Windows, or ``~/.cache``.
 
     """
 
     if path := os.environ.get("LUA_LS_CACHE_PATH", None):
         return pathlib.Path(path)
-    else:
-        return pathlib.Path(tempfile.gettempdir()) / "python_lua_ls_cache"
+    cache_home = os.environ.get("XDG_CACHE_HOME", "")
+    if os.path.isabs(cache_home):
+        return pathlib.Path(cache_home) / "sphinx-lua-ls"
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    if sys.platform == "win32" and os.path.isabs(local_app_data):
+        return pathlib.Path(local_app_data) / "sphinx-lua-ls"
+    return pathlib.Path.home() / ".cache" / "sphinx-lua-ls"
 
 
 def _get_path(env: dict[str, str] | None) -> str:
@@ -450,517 +458,190 @@ def _get_path(env: dict[str, str] | None) -> str:
     return path
 
 
-def _check_version(
-    min_version: str,
-    max_version: str | None,
-    skip_versions: list[str],
-    bin_path: _PathLike,
-) -> _t.Tuple[bool, _t.Optional[str]]:
-    min_version_tuple = tuple(int(c) for c in min_version.split("."))
-    skip_version_tuples = [
-        tuple(int(c) for c in version.split(".")) for version in skip_versions
-    ]
-    if max_version:
-        max_version_tuple = tuple(int(c) for c in max_version.split("."))
-        if max_version_tuple <= min_version_tuple:
-            raise LuaLsError(
-                "lua_ls_min_version is greater or equal to lua_ls_max_version: "
-                f"{min_version} > {max_version}"
-            )
-    else:
-        max_version_tuple = (math.inf,)
-    try:
-        _logger.debug("checking version of %a", bin_path, type="lua-ls")
-        system_version_text_b = subprocess.check_output([bin_path, "--version"])
-        system_version_text = system_version_text_b.decode().strip()
-        if match := re.search(r"(\d+\.\d+\.\d+)", system_version_text):
-            system_version = match.group(1)
-            system_version_tuple = tuple(int(c) for c in system_version.split("."))
+@dataclasses.dataclass(frozen=True, eq=False)
+class _Tool:
+    name: str
+    repo: str
+    # Asset file name pattern for each (platform, machine).
+    assets: dict[tuple[str, str], str]
+    bin_subdir: str
+    install_url: str
+    default_min_version: str
+    default_max_version: str
+    default_skip_versions: list[str]
+
+    def asset_re(self, platform: str, machine: str) -> re.Pattern[str] | None:
+        if asset := self.assets.get((platform, machine)):
+            return re.compile(asset)
+        return None
+
+    def bin_path(self, tool_dir: pathlib.Path, platform: str) -> pathlib.Path:
+        name = f"{self.name}.exe" if platform == "win32" else self.name
+        return tool_dir / self.bin_subdir / name
+
+
+_LUALS = _Tool(
+    name="lua-language-server",
+    repo="LuaLS/lua-language-server",
+    assets={
+        ("darwin", "arm64"): r"lua-language-server-[\d.]+-darwin-arm64\.tar\.gz",
+        ("darwin", "x64"): r"lua-language-server-[\d.]+-darwin-x64\.tar\.gz",
+        ("linux", "arm64"): r"lua-language-server-[\d.]+-linux-arm64\.tar\.gz",
+        ("linux", "x64"): r"lua-language-server-[\d.]+-linux-x64\.tar\.gz",
+        ("win32", "x64"): r"lua-language-server-[\d.]+-win32-x64\.zip",
+    },
+    bin_subdir="bin",
+    install_url="https://luals.github.io/#other-install",
+    default_min_version="3.0.0",
+    default_max_version="4.0.0",
+    default_skip_versions=KNOWN_BROKEN_LUA_LS_RELEASES,
+)
+
+_EMMYLUA = _Tool(
+    name="emmylua_doc_cli",
+    repo="EmmyLuaLs/emmylua-analyzer-rust",
+    assets={
+        ("darwin", "arm64"): r"emmylua_doc_cli-darwin-arm64\.tar\.gz",
+        ("darwin", "x64"): r"emmylua_doc_cli-darwin-x64\.tar\.gz",
+        ("linux", "arm64"): r"emmylua_doc_cli-linux-aarch64-glibc\.2\.17\.tar\.gz",
+        ("linux", "x64"): r"emmylua_doc_cli-linux-x64\.tar\.gz",
+        ("win32", "x64"): r"emmylua_doc_cli-win32-x64\.zip",
+    },
+    bin_subdir="",
+    install_url=(
+        "https://github.com/EmmyLuaLs/emmylua-analyzer-rust"
+        "?tab=readme-ov-file#-installation"
+    ),
+    default_min_version="0.11.0",
+    default_max_version="2.0.0",
+    default_skip_versions=KNOWN_BROKEN_EMMYLUA_RELEASES,
+)
+
+_TOOLS = {"luals": _LUALS, "emmylua": _EMMYLUA}
+
+_MACHINES = {
+    "x86_64": "x64",
+    "amd64": "x64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+    "arm": "arm64",
+}
+
+
+def _normalize_machine(machine: str) -> str:
+    machine = machine.lower()
+    return _MACHINES.get(machine, machine)
+
+
+def _current_platform() -> tuple[str, str]:
+    return sys.platform, _normalize_machine(platform.machine())
+
+
+_VERSION_RE = re.compile(r"\d+(?:\.\d+)*")
+_RELEASE_VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    parts = [int(c) for c in version.split(".")]
+    # So that 3.16 == 3.16.0.
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def _normalize_version(name: str, version: str) -> str:
+    normalized = version.removeprefix("v")
+    if not _VERSION_RE.fullmatch(normalized):
+        raise LuaLsError(f"invalid {name}: {version!r}")
+    return normalized
+
+
+@dataclasses.dataclass(frozen=True)
+class _VersionSpec:
+    exact: str | None = None
+    min_version: str | None = None
+    max_version: str | None = None
+    skip_versions: tuple[str, ...] = ()
+
+    @classmethod
+    def make(
+        cls,
+        tool: _Tool,
+        exact: str | None,
+        min_version: str | None,
+        max_version: str | None,
+        skip_versions: list[str] | None,
+    ) -> _VersionSpec:
+        if exact is not None:
             if (
-                min_version_tuple <= system_version_tuple < max_version_tuple
-                and not _should_skip(system_version_tuple, skip_version_tuples)
+                min_version is not None
+                or max_version != "__auto__"
+                or skip_versions is not None
             ):
-                return True, system_version
-            else:
-                _logger.debug(
-                    "%s is outdated (got %s, required %s..%s, skip=%r)",
-                    bin_path,
-                    system_version,
-                    min_version,
-                    max_version,
-                    skip_versions,
-                    type="lua-ls",
-                )
-                return False, system_version
-        else:
-            _logger.debug(
-                "%s printed invalid version %r",
-                bin_path,
-                system_version_text,
-                type="lua-ls",
-            )
-            return False, system_version_text
-    except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
-        _logger.debug(
-            "%s failed to print its version", bin_path, exc_info=True, type="lua-ls"
-        )
-
-    return False, None
-
-
-def _check_and_install(
-    backend: _t.Literal["emmylua", "luals"],
-    min_version: str,
-    max_version: str | None,
-    skip_versions: list[str],
-    cache_path: pathlib.Path,
-    path: str,
-    install: bool,
-    reporter: ProgressReporter,
-    timeout: int,
-    retry: urllib3.Retry,
-) -> _t.Tuple[pathlib.Path, str]:
-    if min_version.startswith("v"):
-        min_version = min_version[1:]
-    if max_version and max_version.startswith("v"):
-        max_version = max_version[1:]
-    skip_versions = [version.removeprefix("v") for version in skip_versions]
-
-    if backend == "emmylua":
-        bin_name = "emmylua_doc_cli"
-    else:
-        bin_name = "lua-language-server"
-
-    system_bin_path = shutil.which(bin_name, path=path)
-    system_version = None
-    if system_bin_path:
-        can_use_system_lua_ls, system_version = _check_version(
-            min_version, max_version, skip_versions, system_bin_path
-        )
-        if can_use_system_lua_ls:
-            _logger.debug(
-                "using pre-installed %s at %s",
-                bin_name,
-                system_bin_path,
-                type="lua-ls",
-            )
-            return pathlib.Path(system_bin_path).expanduser().resolve(), path
-        elif not install and system_version == "<Unknown>":
-            _logger.warning(
-                "found %s at %s, but its version is %r; "
-                "trying to use it anyway because lua_ls_auto_install=False",
-                bin_name,
-                system_bin_path,
-                system_version,
-                type="lua-ls",
-            )
-            return pathlib.Path(system_bin_path).expanduser().resolve(), path
-    else:
-        _logger.debug("pre-installed %s not found", bin_name, type="lua-ls")
-
-    machine = platform.machine().lower()
-    if "arm" in machine:
-        machine = "arm"
-
-    if backend == "emmylua":
-        return _install_emmylua(
-            min_version,
-            max_version,
-            skip_versions,
-            cache_path,
-            path,
-            install,
-            reporter,
-            timeout,
-            retry,
-            machine,
-            sys.platform,
-            system_bin_path,
-            system_version,
-        )
-    else:
-        return _install_lua_ls(
-            min_version,
-            max_version,
-            skip_versions,
-            cache_path,
-            path,
-            install,
-            reporter,
-            timeout,
-            retry,
-            machine,
-            sys.platform,
-            system_bin_path,
-            system_version,
-        )
-
-
-def _make_version_message(
-    min_version: str, max_version: str | None, skip_versions: list[str]
-) -> str:
-    if max_version:
-        msg = f"a version between {min_version} and {max_version}"
-    else:
-        msg = f"version {min_version} or newer"
-    if skip_versions:
-        msg += ", and not " + ", ".join(skip_versions)
-    return msg
-
-
-def _install_lua_ls(
-    min_version: str,
-    max_version: str | None,
-    skip_versions: list[str],
-    cache_path: pathlib.Path,
-    path: str,
-    install: bool,
-    reporter: ProgressReporter,
-    timeout: int,
-    retry: urllib3.Retry,
-    machine: str,
-    platform: str,
-    system_bin_path: str | None,
-    system_version: str | None,
-    verify: bool = True,
-):
-    # Check system compatibility.
-
-    release_names = {
-        ("darwin", "arm"): "-darwin-arm64.tar.gz",
-        ("darwin", "x86_64"): "-darwin-x64.tar.gz",
-        ("linux", "arm"): "-linux-arm64.tar.gz",
-        ("linux", "x86_64"): "-linux-x64.tar.gz",
-        ("win32", "amd64"): "-win32-x64.zip",
-    }
-
-    release_name = release_names.get((platform, machine))
-    if not install or not release_name:
-        if system_bin_path:
-            version = _make_version_message(min_version, max_version, skip_versions)
-            raise LuaLsError(
-                f"you have lua-language-server {system_version}, "
-                f"but {version} is required; "
-                f"see upgrade instructions "
-                f"at https://lua_ls.github.io/#other-install"
-            )
-        else:
-            raise LuaLsError(
-                "lua-language-server is not installed on your system; "
-                "see installation instructions "
-                "at https://lua_ls.github.io/#other-install"
-            )
-
-    # Check cached lua-ls
-
-    cache_path.mkdir(parents=True, exist_ok=True)
-
-    if platform == "win32":
-        bin_path = cache_path / "bin/lua-language-server.exe"
-    else:
-        bin_path = cache_path / "bin/lua-language-server"
-    if bin_path.exists():
-        bin_path.chmod(bin_path.stat().st_mode | stat.S_IEXEC)
-        can_use_cached_binary, _ = _check_version(
-            min_version, max_version, skip_versions, bin_path
-        )
-        if can_use_cached_binary:
-            _logger.debug("using cached lua-language-server", type="lua-ls")
-            return bin_path, path
-
-    # Download binary release.
-
-    api = github.Github(retry=retry, timeout=timeout)
-
-    filter = lambda name: name.endswith(release_name)
-
-    with tempfile.TemporaryDirectory() as tmp_dir_s:
-        tmp_dir = pathlib.Path(tmp_dir_s)
-
-        try:
-            tmp_file = _download_release(
-                min_version,
-                max_version,
-                skip_versions,
-                api,
-                timeout,
-                retry,
-                "lua-language-server",
-                "LuaLs/lua-language-server",
-                tmp_dir,
-                filter,
-                reporter,
-                platform,
-                machine,
-            )
-
-            reporter.progress("processing lua-language-server", 0, 0, 0)
-
-            _logger.debug("unpacking lua-language-server", type="lua-ls")
-
-            shutil.unpack_archive(tmp_file, cache_path)
-
-            if platform == "win32":
-                bin_path = cache_path / "bin/lua-language-server.exe"
-            else:
-                bin_path = cache_path / "bin/lua-language-server"
-            bin_path.chmod(bin_path.stat().st_mode | stat.S_IEXEC)
-        except Exception as e:
-            raise LuaLsError(
-                f"lua-language-server install failed: {e}; "
-                f"please install it manually -- see "
-                f"https://lua_ls.github.io/#other-install"
-            )
-
-    if verify:
-        can_use_cached_lua_ls, cached_version = _check_version(
-            min_version, max_version, skip_versions, bin_path
-        )
-        if not can_use_cached_lua_ls:
-            if cached_version is not None:
-                version = _make_version_message(min_version, max_version, skip_versions)
                 raise LuaLsError(
-                    f"downloaded lua-language-server printed version {cached_version}, "
-                    f"but {version} is required; are you sure lua_ls_min_version "
-                    f"and lua_ls_max_version are correct?",
+                    "lua_ls_version can't be combined with lua_ls_min_version, "
+                    "lua_ls_max_version or lua_ls_skip_versions"
                 )
-            else:
+            return cls(exact=_normalize_version("lua_ls_version", exact))
+
+        if min_version is None:
+            min_version = tool.default_min_version
+        if max_version == "__auto__":
+            max_version = tool.default_max_version
+        if skip_versions is None:
+            skip_versions = tool.default_skip_versions
+
+        min_version = _normalize_version("lua_ls_min_version", min_version)
+        if max_version is not None:
+            max_version = _normalize_version("lua_ls_max_version", max_version)
+            if _version_tuple(max_version) <= _version_tuple(min_version):
                 raise LuaLsError(
-                    "downloaded lua-language-server failed to print its version"
+                    "lua_ls_min_version must be less than lua_ls_max_version, "
+                    f"got {min_version} and {max_version}"
                 )
-    elif not bin_path.exists():
-        raise LuaLsError(
-            f"downloaded latest lua-language-server is broken: can't find {bin_path}",
+        skip = tuple(
+            _normalize_version("lua_ls_skip_versions", version)
+            for version in skip_versions
+        )
+        return cls(None, min_version, max_version, skip)
+
+    def matches(self, version: str) -> bool:
+        version_tuple = _version_tuple(version)
+        if self.exact:
+            return version_tuple == _version_tuple(self.exact)
+        if self.min_version and version_tuple < _version_tuple(self.min_version):
+            return False
+        if self.max_version and version_tuple >= _version_tuple(self.max_version):
+            return False
+        return not _should_skip(
+            _raw_version_tuple(version),
+            [_raw_version_tuple(skip) for skip in self.skip_versions],
         )
 
-    return bin_path, path
+    def is_too_new(self, version: str) -> bool:
+        if not _VERSION_RE.fullmatch(version):
+            return False
+        version_tuple = _version_tuple(version)
+        if self.exact:
+            return version_tuple > _version_tuple(self.exact)
+        if self.max_version:
+            return version_tuple >= _version_tuple(self.max_version)
+        return False
 
-
-def _install_emmylua(
-    min_version: str,
-    max_version: str | None,
-    skip_versions: list[str],
-    cache_path: pathlib.Path,
-    path: str,
-    install: bool,
-    reporter: ProgressReporter,
-    timeout: int,
-    retry: urllib3.Retry,
-    machine: str,
-    platform: str,
-    system_bin_path: str | None,
-    system_version: str | None,
-    verify: bool = True,
-):
-    release_names = {
-        ("darwin", "arm"): "-darwin-arm64.tar.gz",
-        ("darwin", "x86_64"): "-darwin-x64.tar.gz",
-        ("linux", "arm"): "-linux-arm64.tar.gz",
-        ("linux", "x86_64"): "-linux-x64.tar.gz",
-        ("win32", "amd64"): "-win32-x64.zip",
-    }
-
-    release_name = release_names.get((platform, machine))
-    if not install or not release_name:
-        if system_bin_path:
-            version = _make_version_message(min_version, max_version, skip_versions)
-            raise LuaLsError(
-                f"you have emmylua_doc_cli {system_version}, but {version} is required; "
-                f"see upgrade instructions "
-                f"at https://github.com/EmmyLuaLs/emmylua-analyzer-rust?tab=readme-ov-file#-installation"
-            )
+    def describe(self) -> str:
+        if self.exact:
+            return f"version {self.exact}"
+        if self.max_version:
+            msg = f"a version between {self.min_version} and {self.max_version}"
         else:
-            raise LuaLsError(
-                "emmylua_doc_cli is not installed on your system; "
-                "see installation instructions "
-                "at https://github.com/EmmyLuaLs/emmylua-analyzer-rust?tab=readme-ov-file#-installation"
-            )
-
-    # Check cached lua-ls
-
-    cache_path.mkdir(parents=True, exist_ok=True)
-
-    if platform == "win32":
-        bin_path = cache_path / "emmylua_doc_cli.exe"
-    else:
-        bin_path = cache_path / "emmylua_doc_cli"
-    if bin_path.exists():
-        bin_path.chmod(bin_path.stat().st_mode | stat.S_IEXEC)
-        can_use_cached_binary, _ = _check_version(
-            min_version, max_version, skip_versions, bin_path
-        )
-        if can_use_cached_binary:
-            _logger.debug("using cached emmylua_doc_cli", type="lua-ls")
-            return bin_path, path
-
-    # Download binary release.
-
-    api = github.Github(retry=retry, timeout=timeout)
-
-    filter = lambda name: (
-        name.startswith("emmylua_doc_cli") and name.endswith(release_name)
-    )
-
-    with tempfile.TemporaryDirectory() as tmp_dir_s:
-        tmp_dir = pathlib.Path(tmp_dir_s)
-
-        try:
-            tmp_file = _download_release(
-                min_version,
-                max_version,
-                skip_versions,
-                api,
-                timeout,
-                retry,
-                "emmylua_doc_cli",
-                "EmmyLuaLs/emmylua-analyzer-rust",
-                tmp_dir,
-                filter,
-                reporter,
-                platform,
-                machine,
-            )
-
-            reporter.progress("processing emmylua_doc_cli", 0, 0, 0)
-
-            _logger.debug("unpacking emmylua_doc_cli", type="lua-ls")
-
-            shutil.unpack_archive(tmp_file, cache_path)
-
-            if platform == "win32":
-                bin_path = cache_path / "emmylua_doc_cli.exe"
-            else:
-                bin_path = cache_path / "emmylua_doc_cli"
-            bin_path.chmod(bin_path.stat().st_mode | stat.S_IEXEC)
-        except Exception as e:
-            raise LuaLsError(
-                f"emmylua_doc_cli install failed: {e}; "
-                f"please install it manually -- see "
-                f"https://github.com/EmmyLuaLs/emmylua-analyzer-rust?tab=readme-ov-file#-installation"
-            )
-
-    if verify:
-        can_use_cached_lua_ls, cached_version = _check_version(
-            min_version, max_version, skip_versions, bin_path
-        )
-        if not can_use_cached_lua_ls:
-            if cached_version is not None:
-                version = _make_version_message(min_version, max_version, skip_versions)
-                raise LuaLsError(
-                    f"downloaded emmylua_doc_cli printed version {cached_version}, "
-                    f"but {version} is required; are you sure lua_ls_min_version "
-                    f"and lua_ls_max_version are correct?",
-                )
-            else:
-                raise LuaLsError(
-                    "downloaded emmylua_doc_cli failed to print its version"
-                )
-    elif not bin_path.exists():
-        raise LuaLsError(
-            f"downloaded latest emmylua_doc_cli is broken: can't find {bin_path}",
-        )
-
-    return bin_path, path
+            msg = f"version {self.min_version} or newer"
+        if self.skip_versions:
+            msg += ", and not " + ", ".join(self.skip_versions)
+        return msg
 
 
-def _download_release(
-    min_version: str,
-    max_version: str | None,
-    skip_versions: list[str],
-    api: github.Github,
-    timeout: int,
-    retry: urllib3.Retry,
-    name: str,
-    repo_name: str,
-    dest: pathlib.Path,
-    filter: _t.Callable[[str], bool],
-    reporter: ProgressReporter,
-    platform: str,
-    machine: str,
-):
-    min_version_tuple = tuple(int(c) for c in min_version.split("."))
-    skip_version_tuples = [
-        tuple(int(c) for c in version.split(".")) for version in skip_versions
-    ]
-    if max_version:
-        max_version_tuple = tuple(int(c) for c in max_version.split("."))
-    else:
-        max_version_tuple = (math.inf,)
-
-    reporter.progress(f"resolving {name}", 0, 0, 0)
-
-    repo = api.get_repo(repo_name)
-
-    for release in repo.get_releases():
-        if release.draft or release.prerelease:
-            continue
-
-        _logger.debug("found %s release %s", name, release.tag_name, type="lua-ls")
-
-        if match := re.search(r"(\d+\.\d+\.\d+)", release.tag_name):
-            release_version = match.group(1)
-            release_version_tuple = tuple(int(c) for c in release_version.split("."))
-            if not (
-                min_version_tuple <= release_version_tuple < max_version_tuple
-                and not _should_skip(release_version_tuple, skip_version_tuples)
-            ):
-                _logger.debug(
-                    "release is outside of allowed version range", type="lua-ls"
-                )
-                continue
-        else:
-            _logger.debug("can't parse release tag", type="lua-ls")
-            continue
-
-        for asset in release.assets:
-            _logger.debug("trying %s asset %s", name, asset.name, type="lua-ls")
-            if filter(asset.name):
-                _logger.debug("found %s asset %s", name, asset.name, type="lua-ls")
-                basename = asset.name
-                browser_download_url = asset.browser_download_url
-                break
-        else:
-            raise LuaLsError(f"unable to find {name} release for {platform}-{machine}")
-
-        break
-    else:
-        version = _make_version_message(min_version, max_version, skip_versions)
-        raise LuaLsError(f"unable to find {name} release for {version}")
-
-    _logger.debug("downloading %s from %s", name, browser_download_url, type="lua-ls")
-
-    with requests.Session() as session:
-        adapter = requests.adapters.HTTPAdapter(max_retries=retry)
-        session.mount("https://", adapter)
-        session.mount("http://", adapter)
-
-        with requests.get(browser_download_url, stream=True, timeout=timeout) as stream:
-            stream.raise_for_status()
-
-            try:
-                size = int(stream.headers["content-length"])
-            except (KeyError, ValueError):
-                size = -1
-            downloaded = 0
-
-            reporter.progress(f"downloading {name}", downloaded, size, 0)
-
-            start = datetime.datetime.now()
-
-            with open(dest / basename, "wb") as dest_file:
-                for chunk in stream.iter_content(64 * 1024):
-                    dest_file.write(chunk)
-                    if size:
-                        # note: this does not take content-encoding into account.
-                        # our contents are not encoded, though, so this is fine.
-                        time = (datetime.datetime.now() - start).total_seconds()
-                        downloaded += len(chunk)
-                        speed = downloaded / time if time else 0
-                        reporter.progress(
-                            f"downloading {name}", downloaded, size, speed
-                        )
-
-    return dest / basename
+def _raw_version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(c) for c in version.split("."))
 
 
 def _should_skip(version: tuple[int, ...], skip_versions: list[tuple[int, ...]]):
@@ -972,17 +653,424 @@ def _should_skip(version: tuple[int, ...], skip_versions: list[tuple[int, ...]])
     return False
 
 
+def _check_version(spec: _VersionSpec, bin_path: _PathLike) -> tuple[bool, str | None]:
+    try:
+        _logger.debug("checking version of %a", bin_path, type="lua-ls")
+        output = subprocess.check_output([bin_path, "--version"]).decode()
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
+        _logger.debug(
+            "%s failed to print its version", bin_path, exc_info=True, type="lua-ls"
+        )
+        return False, None
+
+    match = _RELEASE_VERSION_RE.search(output)
+    if not match:
+        first_line = output.strip().partition("\n")[0]
+        _logger.debug(
+            "%s printed invalid version %r", bin_path, first_line, type="lua-ls"
+        )
+        return False, first_line
+
+    version = match.group(0)
+    if not spec.matches(version):
+        _logger.debug(
+            "%s has version %s, but %s is required",
+            bin_path,
+            version,
+            spec.describe(),
+            type="lua-ls",
+        )
+        return False, version
+
+    return True, version
+
+
+def _find_system(
+    tool: _Tool, spec: _VersionSpec, path: str, install: bool
+) -> tuple[pathlib.Path | None, str]:
+    bin_path = shutil.which(tool.name, path=path)
+    if not bin_path:
+        return None, (
+            f"{tool.name} is not installed on your system; "
+            f"see installation instructions at {tool.install_url}"
+        )
+
+    ok, version = _check_version(spec, bin_path)
+    if ok:
+        return pathlib.Path(bin_path).expanduser().resolve(), ""
+    # LuaLs built from source doesn't know its version.
+    if not install and version == "<Unknown>":
+        _logger.warning(
+            "found %s at %s, but its version is %r; "
+            "trying to use it anyway because lua_ls_auto_install=False",
+            tool.name,
+            bin_path,
+            version,
+            type="lua-ls",
+        )
+        return pathlib.Path(bin_path).expanduser().resolve(), ""
+
+    if version is None:
+        problem = f"{tool.name} at {bin_path} doesn't run"
+    else:
+        problem = f"you have {tool.name} {version}, but {spec.describe()} is required"
+    kind = "installation" if version and spec.is_too_new(version) else "upgrade"
+    return None, f"{problem}; see {kind} instructions at {tool.install_url}"
+
+
+def _make_api(
+    timeout: int, retry: urllib3.Retry, auth: github.Auth.Auth | None
+) -> github.Github:
+    if auth is None and (token := os.environ.get("GITHUB_TOKEN", "").strip()):
+        auth = github.Auth.Token(token)
+    # Releases are scanned in full; bigger pages mean fewer rate-limited requests.
+    return github.Github(retry=retry, timeout=timeout, auth=auth, per_page=100)
+
+
+def _find_release_asset(
+    api: github.Github,
+    tool: _Tool,
+    spec: _VersionSpec,
+    platform: str,
+    machine: str,
+) -> tuple[str, github.GitReleaseAsset.GitReleaseAsset]:
+    asset_re = tool.asset_re(platform, machine)
+    best = None
+    if asset_re is not None:
+        for release in api.get_repo(tool.repo).get_releases():
+            if release.draft or release.prerelease:
+                continue
+            match = _RELEASE_VERSION_RE.search(release.tag_name)
+            if not match or not spec.matches(match.group(0)):
+                continue
+            version = match.group(0)
+            if best and _version_tuple(version) <= _version_tuple(best[0]):
+                continue
+            for asset in release.assets:
+                if asset_re.fullmatch(asset.name):
+                    _logger.debug(
+                        "found %s asset %s", tool.name, asset.name, type="lua-ls"
+                    )
+                    best = version, asset
+                    break
+            if best and spec.exact:
+                break
+
+    if best is None:
+        raise LuaLsError(
+            f"unable to find {tool.name} release for {platform}-{machine} "
+            f"with {spec.describe()}"
+        )
+    return best
+
+
+def _download_asset(
+    asset: github.GitReleaseAsset.GitReleaseAsset,
+    dest: pathlib.Path,
+    name: str,
+    timeout: int,
+    retry: urllib3.Retry,
+    reporter: ProgressReporter,
+) -> pathlib.Path:
+    _logger.debug(
+        "downloading %s from %s", name, asset.browser_download_url, type="lua-ls"
+    )
+
+    with requests.Session() as session:
+        adapter = requests.adapters.HTTPAdapter(max_retries=retry)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+
+        with session.get(
+            asset.browser_download_url, stream=True, timeout=timeout
+        ) as stream:
+            stream.raise_for_status()
+
+            try:
+                size = int(stream.headers["content-length"])
+            except (KeyError, ValueError):
+                size = 0
+            downloaded = 0
+
+            reporter.progress(f"downloading {name}", downloaded, size, 0)
+
+            start = datetime.datetime.now()
+
+            with open(dest / asset.name, "wb") as dest_file:
+                for chunk in stream.iter_content(64 * 1024):
+                    dest_file.write(chunk)
+                    if size:
+                        # note: this does not take content-encoding into account.
+                        # our contents are not encoded, though, so this is fine.
+                        elapsed = (datetime.datetime.now() - start).total_seconds()
+                        downloaded += len(chunk)
+                        speed = downloaded / elapsed if elapsed else 0
+                        reporter.progress(
+                            f"downloading {name}", downloaded, size, speed
+                        )
+
+    return dest / asset.name
+
+
+_TMP_PREFIX = ".tmp-"
+_TMP_MAX_AGE = 24 * 60 * 60
+_UNUSED_MAX_AGE = 30 * 24 * 60 * 60
+
+
+def _staging_dir(cache_path: pathlib.Path):
+    # Inside the cache, so that the result can be renamed into place atomically.
+    return tempfile.TemporaryDirectory(
+        dir=cache_path, prefix=_TMP_PREFIX, ignore_cleanup_errors=True
+    )
+
+
+def _mark_used(path: pathlib.Path):
+    try:
+        os.utime(path)
+    except OSError:
+        _logger.debug(
+            "failed to update mtime of %s", path, exc_info=True, type="lua-ls"
+        )
+
+
+def _cache_entry(
+    cache_path: pathlib.Path, tool: _Tool, version: str, platform: str, machine: str
+) -> pathlib.Path:
+    # Platform is in the name, so that a cache can be shared between machines.
+    return cache_path / f"{tool.name}-{version}-{platform}-{machine}"
+
+
+def _parse_cache_entry(tool: _Tool, entry: pathlib.Path) -> tuple[str, str, str] | None:
+    match = re.fullmatch(
+        rf"{re.escape(tool.name)}-({_VERSION_RE.pattern})-(\w+)-(\w+)", entry.name
+    )
+    return (match[1], match[2], match[3]) if match else None
+
+
+def _find_cached(
+    cache_path: pathlib.Path,
+    tool: _Tool,
+    spec: _VersionSpec,
+    platform: str,
+    machine: str,
+) -> pathlib.Path | None:
+    candidates = []
+    for entry in cache_path.glob(f"{tool.name}-*"):
+        parsed = _parse_cache_entry(tool, entry)
+        if (
+            parsed
+            and parsed[1:] == (platform, machine)
+            and spec.matches(parsed[0])
+            and tool.bin_path(entry, platform).is_file()
+        ):
+            candidates.append((_version_tuple(parsed[0]), entry))
+    return max(candidates)[1] if candidates else None
+
+
+def _sweep_cache(cache_path: pathlib.Path, keep: _t.Collection[pathlib.Path]):
+    now = time.time()
+    for entry in list(cache_path.iterdir()):
+        is_tmp = entry.name.startswith(_TMP_PREFIX)
+        if is_tmp:
+            max_age = _TMP_MAX_AGE
+        elif entry not in keep and any(
+            _parse_cache_entry(tool, entry) for tool in _TOOLS.values()
+        ):
+            max_age = _UNUSED_MAX_AGE
+        else:
+            continue
+
+        try:
+            if now - entry.stat().st_mtime < max_age:
+                continue
+            _logger.debug("removing %s from cache", entry, type="lua-ls")
+            if is_tmp:
+                shutil.rmtree(entry)
+            else:
+                # Rename first, so that lookups never see a half-deleted version.
+                with _staging_dir(cache_path) as trash:
+                    os.rename(entry, pathlib.Path(trash) / entry.name)
+        except OSError:
+            _logger.debug("failed to remove %s", entry, exc_info=True, type="lua-ls")
+
+
+def _unpack(archive: pathlib.Path, dest: pathlib.Path) -> pathlib.Path:
+    shutil.unpack_archive(archive, dest)
+    name = archive.name
+    for ext in (".zip", ".tar.gz", ".tar.xz"):
+        name = name.removesuffix(ext)
+    return dest / name if (dest / name).is_dir() else dest
+
+
+def _make_executable(path: pathlib.Path):
+    if not os.access(path, os.X_OK):
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+def _move_into_place(src: pathlib.Path, dst: pathlib.Path, binary: pathlib.Path):
+    _logger.debug("moving %s -> %s", src, dst, type="lua-ls")
+    try:
+        os.rename(src, dst)
+    except OSError:
+        if not (dst / binary).is_file():
+            raise
+        _logger.debug("%s was installed by another process", dst, type="lua-ls")
+
+
+def _install(
+    tool: _Tool,
+    spec: _VersionSpec,
+    api: github.Github,
+    timeout: int,
+    retry: urllib3.Retry,
+    cache_path: pathlib.Path,
+    reporter: ProgressReporter,
+    platform: str,
+    machine: str,
+    verify: bool,
+) -> pathlib.Path:
+    try:
+        with _staging_dir(cache_path) as tmp_dir_s:
+            tmp_dir = pathlib.Path(tmp_dir_s)
+
+            reporter.progress(f"resolving {tool.name}", 0, 0, 0)
+            version, asset = _find_release_asset(api, tool, spec, platform, machine)
+            archive = _download_asset(
+                asset, tmp_dir, tool.name, timeout, retry, reporter
+            )
+
+            reporter.progress(f"processing {tool.name}", 0, 0, 0)
+
+            _logger.debug("unpacking %s", tool.name, type="lua-ls")
+
+            src = _unpack(archive, tmp_dir / "unpacked")
+            binary = tool.bin_path(src, platform)
+            if not binary.is_file():
+                raise LuaLsError(
+                    f"downloaded archive doesn't contain {binary.relative_to(src)}"
+                )
+            _make_executable(binary)
+
+            if verify:
+                ok, reported = _check_version(spec, binary)
+                if not ok:
+                    if reported is None:
+                        raise LuaLsError("downloaded binary doesn't run")
+                    raise LuaLsError(
+                        f"downloaded binary has version {reported}, "
+                        f"but {spec.describe()} is required"
+                    )
+
+            dst = _cache_entry(cache_path, tool, version, platform, machine)
+            _move_into_place(src, dst, binary.relative_to(src))
+    except Exception as e:
+        raise LuaLsError(
+            f"{tool.name} install failed: {e}; "
+            f"please install it manually -- see {tool.install_url}"
+        ) from e
+
+    return dst
+
+
+def _find_cached_or_install(
+    tool: _Tool,
+    spec: _VersionSpec,
+    api: github.Github,
+    timeout: int,
+    retry: urllib3.Retry,
+    cache_path: pathlib.Path,
+    reporter: ProgressReporter,
+    platform: str,
+    machine: str,
+    verify: bool = True,
+) -> pathlib.Path:
+    if tool_dir := _find_cached(cache_path, tool, spec, platform, machine):
+        _logger.debug("using cached %s at %s", tool.name, tool_dir, type="lua-ls")
+        # Copying the cache around, e.g. through CI artifacts, loses permissions.
+        _make_executable(tool.bin_path(tool_dir, platform))
+        return tool_dir
+    _logger.debug("downloading %s", tool.name, type="lua-ls")
+    return _install(
+        tool,
+        spec,
+        api,
+        timeout,
+        retry,
+        cache_path,
+        reporter,
+        platform,
+        machine,
+        verify,
+    )
+
+
+def _prepare_cache(cache_path: _PathLike | None) -> pathlib.Path:
+    try:
+        if cache_path is None:
+            cache_path = default_cache_path()
+        cache_path = pathlib.Path(cache_path).expanduser().resolve()
+        cache_path.mkdir(parents=True, exist_ok=True)
+    except (OSError, RuntimeError) as e:
+        raise LuaLsError(
+            f"cache directory is unusable: {str(e).rstrip('.')}; "
+            "set $LUA_LS_CACHE_PATH or lua_ls_auto_install_location "
+            "to use another one"
+        ) from e
+    _logger.debug("using cache path: %s", cache_path, type="lua-ls")
+    return cache_path
+
+
+def _check_and_install(
+    tool: _Tool,
+    spec: _VersionSpec,
+    cache_path: _PathLike | None,
+    path: str,
+    install: bool,
+    reporter: ProgressReporter,
+    timeout: int,
+    retry: urllib3.Retry,
+    auth: github.Auth.Auth | None,
+) -> pathlib.Path:
+    bin_path, problem = _find_system(tool, spec, path, install)
+    if bin_path:
+        _logger.debug(
+            "using pre-installed %s at %s", tool.name, bin_path, type="lua-ls"
+        )
+        return bin_path
+    _logger.debug("can't use pre-installed %s: %s", tool.name, problem, type="lua-ls")
+
+    platform, machine = _current_platform()
+    if not install or tool.asset_re(platform, machine) is None:
+        raise LuaLsError(problem)
+
+    cache_path = _prepare_cache(cache_path)
+    api = _make_api(timeout, retry, auth)
+
+    tool_dir = _find_cached_or_install(
+        tool, spec, api, timeout, retry, cache_path, reporter, platform, machine
+    )
+
+    _mark_used(tool_dir)
+    _sweep_cache(cache_path, keep={tool_dir})
+
+    return tool.bin_path(tool_dir, platform)
+
+
 if __name__ == "__main__":
 
     def main():
         import argparse
 
-        parser = argparse.ArgumentParser()
+        parser = argparse.ArgumentParser(
+            description="Download a language server into a cache directory, "
+            "possibly for another platform."
+        )
         parser.add_argument("--runtime", choices=["luals", "emmylua"], default="luals")
-        parser.add_argument("platform")
-        parser.add_argument("machine")
-        parser.add_argument("--min", default="0.0.0")
-        parser.add_argument("--max", default=None)
+        parser.add_argument("platform", help="linux, darwin or win32")
+        parser.add_argument("machine", help="x64 or arm64")
+        parser.add_argument("--version", default=None)
+        parser.add_argument("--min", default=None)
+        parser.add_argument("--max", default="__auto__")
         parser.add_argument("--skip", action="append", default=None)
         parser.add_argument("path", type=pathlib.Path)
 
@@ -993,48 +1081,30 @@ if __name__ == "__main__":
 
         args = parser.parse_args()
 
-        if args.skip is None:
-            if args.runtime == "luals":
-                args.skip = KNOWN_BROKEN_LUA_LS_RELEASES
-            else:
-                args.skip = KNOWN_BROKEN_EMMYLUA_RELEASES
+        tool = _TOOLS[args.runtime]
+        machine = _normalize_machine(args.machine)
+        if tool.asset_re(args.platform, machine) is None:
+            parser.error(f"{tool.name} is not available for {args.platform}-{machine}")
+        spec = _VersionSpec.make(tool, args.version, args.min, args.max, args.skip)
+        retry = urllib3.Retry(10, backoff_factor=0.1)
 
-        match args.runtime:
-            case "luals":
-                _install_lua_ls(
-                    args.min,
-                    args.max,
-                    args.skip,
-                    args.path,
-                    _get_path(None),
-                    True,
-                    DefaultProgressReporter(),
-                    15,
-                    urllib3.Retry(10, backoff_factor=0.1),
-                    args.machine,
-                    args.platform,
-                    None,
-                    None,
-                    False,
-                )
-            case "emmylua":
-                _install_emmylua(
-                    args.min,
-                    args.max,
-                    args.skip,
-                    args.path,
-                    _get_path(None),
-                    True,
-                    DefaultProgressReporter(),
-                    15,
-                    urllib3.Retry(10, backoff_factor=0.1),
-                    args.machine,
-                    args.platform,
-                    None,
-                    None,
-                    False,
-                )
-            case _:
-                parser.error(f"unknown runtime {args.runtime}")
+        reporter = DefaultProgressReporter()
+        reporter.start()
+        try:
+            # Binaries for another platform can't be run to check their version.
+            _find_cached_or_install(
+                tool,
+                spec,
+                _make_api(15, retry, None),
+                15,
+                retry,
+                _prepare_cache(args.path),
+                reporter,
+                args.platform,
+                machine,
+                verify=False,
+            )
+        finally:
+            reporter.finish(*sys.exc_info())
 
     main()

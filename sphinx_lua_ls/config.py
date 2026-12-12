@@ -27,6 +27,7 @@ class LuaDomainConfig:
     project_directories: list[pathlib.Path] | None = None
     auto_install: bool = True
     auto_install_location: pathlib.Path | None = None
+    version: str | None = None
     min_version: str | None = None
     max_version: str | None = None
     skip_versions: list[str] | None = None
@@ -226,6 +227,8 @@ def set_options(app: sphinx.application.Sphinx):
             pathlib.Path("/"),
         )
 
+    if config["lua_ls_version"] is not None:
+        domain_config.version = _version("lua_ls_version", config["lua_ls_version"])
     if config["lua_ls_min_version"] is not None:
         domain_config.min_version = _version(
             "lua_ls_min_version", config["lua_ls_min_version"]

@@ -73,6 +73,7 @@ def run_lua_ls(app: sphinx.application.Sphinx):
     try:
         runner = sphinx_lua_ls.lua_ls.resolve(
             backend=domain.config.backend,
+            version=domain.config.version,
             min_version=domain.config.min_version,
             max_version=domain.config.max_version,
             skip_versions=domain.config.skip_versions,
@@ -206,6 +207,7 @@ def setup(app: sphinx.application.Sphinx):
     app.add_config_value("lua_ls_project_directories", None, rebuild="env")
     app.add_config_value("lua_ls_auto_install", True, rebuild="")
     app.add_config_value("lua_ls_auto_install_location", None, rebuild="")
+    app.add_config_value("lua_ls_version", None, rebuild="env")
     app.add_config_value("lua_ls_min_version", None, rebuild="env")
     app.add_config_value("lua_ls_max_version", "__auto__", rebuild="env")
     app.add_config_value("lua_ls_skip_versions", None, rebuild="env")

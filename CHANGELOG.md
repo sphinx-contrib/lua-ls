@@ -5,8 +5,27 @@
 - Added `:hide-self:` option that removes `self` from method signatures ([#117]).
 - Added `@doc signature` for overriding rendered signatures from code ([#116]).
 - Added signature annotations: text after `--` in a signature renders after it ([#115]).
+- Added `lua_ls_version` config option that pins an exact language server version.
 - Changed `lua:auto*` directives: when several signatures are given, a line with only the
   object's name now stands for its generated signatures instead of an empty one ([#115]).
+- Changed default `lua_ls_auto_install_location` from the system temp directory to
+  `sphinx-lua-ls` in the user's cache directory: `$XDG_CACHE_HOME` if it's set,
+  `%LOCALAPPDATA%` on Windows, or `~/.cache`.
+- Changed the download cache: each language server version is kept in its own directory,
+  and the newest cached version that fits is used before downloading a new one. Versions
+  that weren't used for 30 days are removed. Caches made by earlier versions of
+  Sphinx-LuaLs are not reused.
+- Changed downloads to pick the newest release that fits, rather than the most recently
+  published one.
+- Changed downloads to authenticate GitHub API requests with `$GITHUB_TOKEN` if it's set.
+- Fixed concurrent builds seeing partially unpacked language servers: downloads are now
+  unpacked inside the cache directory and moved into place atomically.
+- Fixed downloads ignoring the retry policy.
+- Fixed download progress when the download size is unknown.
+- Fixed a raw `OSError` when the cache directory can't be created.
+- Fixed the error message when `lua_ls_min_version` is not less than `lua_ls_max_version`.
+- Fixed automatic installation on 64-bit ARM Linux.
+- Fixed the link to LuaLs installation instructions in error messages.
 - Fixed autodoc leaving out the class from error messages and from names of modules nested
   in a class.
 

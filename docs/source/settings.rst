@@ -28,12 +28,27 @@ Settings
    Controls whether Sphinx-LuaLs should try downloading lua analyzer (LuaLs or EmmyLua)
    from github if it isn't installed already. This setting is enabled by default.
 
+   If ``$GITHUB_TOKEN`` is set, it is used to authenticate requests to GitHub API,
+   which are otherwise rate limited. Set it when building docs in CI.
+
 .. py:data:: lua_ls_auto_install_location
    :type: str
 
-   Controls where the lua analyzer will be installed. By default,
-   Sphinx-LuaLs uses a folder in the temporary directory provided by the os.
-   For unix, it is ``/tmp/python_lua_ls_cache``.
+   Controls where the lua analyzer will be installed. By default, this is
+   ``$LUA_LS_CACHE_PATH`` if it's set. Otherwise, it's ``sphinx-lua-ls``
+   in the user's cache directory, which is ``$XDG_CACHE_HOME`` if it's set,
+   ``%LOCALAPPDATA%`` on Windows, or ``~/.cache``.
+
+   This directory should only be used by Sphinx-LuaLs. Each analyzer version
+   is kept in its own sub-directory, and versions that weren't used for 30 days
+   are removed.
+
+.. py:data:: lua_ls_version
+   :type: str | None
+
+   Exact version of the used lua analyzer. Can't be combined with
+   :py:data:`lua_ls_min_version`, :py:data:`lua_ls_max_version`,
+   or :py:data:`lua_ls_skip_versions`.
 
 .. py:data:: lua_ls_min_version
    :type: str
