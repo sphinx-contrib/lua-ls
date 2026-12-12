@@ -190,8 +190,8 @@ def test_code_signatures_keep_inherited_members(app):
     assert "method" in content.get_text()
 
 
-def _signatures(app, fullname: str) -> list[str]:
-    doctree = app.env.get_doctree("src/code_signatures")
+def _signatures(app, fullname: str, docname: str = "src/code_signatures") -> list[str]:
+    doctree = app.env.get_doctree(docname)
     return [
         " ".join(sig.astext().split())
         for sig in doctree.findall(addnodes.desc_signature)
@@ -262,6 +262,90 @@ def test_code_signatures_annotations_emmylua(app):
     assert any(sig.endswith("(x: integer) (since v2)") for sig in ctor)
     assert any(sig.endswith("(s: string) (before v1.2.3)") for sig in ctor)
     assert "AnnotatedCtor" not in app.warning.getvalue()
+
+
+def _hide_self_signatures(app, name: str) -> list[str]:
+    return _signatures(app, name, "src/hide_self")
+
+
+@pytest.mark.sphinx("html", testroot="doc")
+@pytest.mark.test_params(shared_result="test_regression")
+def test_hide_self(app):
+    app.build()
+    assert "hide_self" not in app.warning.getvalue()
+
+    sigs = _hide_self_signatures
+    assert sigs(app, "HideSelf.method") == ["HideSelf:method(x: integer): string"]
+    assert sigs(app, "HideSelf.typedSelf") == ["HideSelf:typedSelf(x: integer)"]
+    assert sigs(app, "HideSelf.onlySelf") == ["HideSelf:onlySelf()"]
+    assert sigs(app, "HideSelf.noSelf") == ["HideSelf:noSelf(x: integer)"]
+    assert sigs(app, "HideSelf.selfNotFirst") == [
+        "HideSelf:selfNotFirst(x: integer, self)"
+    ]
+    assert sigs(app, "HideSelf.overloads") == [
+        "HideSelf:overloads(x: integer)",
+        "HideSelf:overloads(x: integer, y: integer)",
+    ]
+    assert sigs(app, "HideSelf.classmethod") == [
+        "classmethod HideSelf:classmethod(x: integer)"
+    ]
+    assert sigs(app, "HideSelf.staticmethod") == [
+        "staticmethod HideSelf.staticmethod(self, x: integer)"
+    ]
+    assert sigs(app, "HideSelf.func") == ["HideSelf.func(self, x: integer)"]
+    assert sigs(app, "HideSelf.paramDoc") == ["HideSelf:paramDoc(x: integer)"]
+    assert sigs(app, "HideSelf.plain") == ["HideSelf:plain(self, x: integer)"]
+    assert sigs(app, "HideSelf.negated") == ["HideSelf:negated(self, x: integer)"]
+
+    html = (pathlib.Path(app.outdir) / "src/hide_self.html").read_text("utf8")
+    assert "Explicit self docs." in html
+
+
+@pytest.mark.sphinx(
+    "html",
+    testroot="doc",
+    srcdir="hide-self-default-options",
+    confoverrides={"lua_ls_default_options": {"hide-self": ""}},
+)
+def test_hide_self_default_options(app):
+    app.build()
+    sigs = _hide_self_signatures
+    assert sigs(app, "HideSelf.plain") == ["HideSelf:plain(x: integer)"]
+    assert sigs(app, "HideSelf.negated") == ["HideSelf:negated(self, x: integer)"]
+
+
+@pytest.mark.sphinx("html", testroot="autodoc-emmylua")
+@pytest.mark.test_params(shared_result="test_autodoc_regression_emmylua")
+def test_hide_self_autodoc(app):
+    app.build()
+    assert "hide_self" not in app.warning.getvalue()
+
+    sigs = _hide_self_signatures
+    assert sigs(app, "hide_self.Cls.method") == [
+        "method(x: integer)",
+        "method(x: integer, y: integer)",
+    ]
+    assert sigs(app, "hide_self.Cls.classmethod") == ["classmethod classmethod()"]
+    assert sigs(app, "hide_self.Cls.staticmethod") == [
+        "staticmethod staticmethod(x: integer)"
+    ]
+    assert sigs(app, "hide_self.Cls.dotMethod") == ["dotMethod(x: integer)"]
+    assert sigs(app, "hide_self.DocOption.method") == ["method(x: integer)"]
+    assert sigs(app, "hide_self.Negated.method") == ["method(self, x: integer)"]
+    assert sigs(app, "hide_self.Plain.method") == ["method(self, x: integer)"]
+
+
+@pytest.mark.sphinx(
+    "html",
+    testroot="autodoc-emmylua",
+    srcdir="hide-self-autodoc-default-options",
+    confoverrides={"lua_ls_default_options": {"hide-self": ""}},
+)
+def test_hide_self_autodoc_default_options(app):
+    app.build()
+    sigs = _hide_self_signatures
+    assert sigs(app, "hide_self.Plain.method") == ["method(x: integer)"]
+    assert sigs(app, "hide_self.Negated.method") == ["method(self, x: integer)"]
 
 
 @pytest.mark.sphinx("html", testroot="autodoc-settings")

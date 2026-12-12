@@ -433,3 +433,45 @@ All directives that document Lua objects accept the standard parameters:
 
    Allows overriding current module for a single object. This is useful
    for documenting global variables that are declared in a module.
+
+.. rst:directive:option:: hide-self
+
+   Removes ``self`` from signatures of :rst:dir:`lua:method`
+   and :rst:dir:`lua:classmethod` if it's the first parameter.
+   These signatures already use a colon, which implies ``self``:
+
+   .. tab-set::
+      :sync-group: lang
+
+      .. tab-item:: RST
+         :sync: rst
+
+         .. code-block:: rst
+
+            .. lua:method:: Logger.log(self, message: string)
+               :hide-self:
+
+               Writes a message to the log.
+
+      .. tab-item:: Markdown
+         :sync: md
+
+         .. code-block:: myst
+
+            ```{lua:method} Logger.log(self, message: string)
+            :hide-self:
+            Writes a message to the log.
+            ```
+
+   .. dropdown:: Example output
+
+      .. lua:method:: Logger.log(self, message: string)
+         :hide-self:
+         :no-index:
+
+         Writes a message to the log.
+
+   Other directives ignore this option. :rst:dir:`lua:autoobject`
+   passes it down to all members. To hide ``self`` in the whole project,
+   add ``"hide-self": ""`` to :py:data:`lua_ls_default_options`,
+   and use ``:no-hide-self:`` to show it for a particular object.

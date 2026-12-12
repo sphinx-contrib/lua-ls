@@ -391,6 +391,7 @@ GLOBAL_OPTIONS = {
     "annotate-require",
     "require-function-name",
     "require-separator",
+    "hide-self",
 }
 
 
@@ -425,6 +426,7 @@ class LuaObject(
         "deprecated": directives.flag,
         "synopsis": directives.unchanged,
         "using": utils.parse_list_option,
+        "hide-self": directives.flag,
         **ObjectDescription.option_spec,
     }
     option_spec.update(
@@ -762,8 +764,17 @@ class LuaFunction(LuaObject[FunctionSigData]):
             sig, signode
         )
 
+        data = parsed.data
+        if (
+            "hide-self" in self.options
+            and self.use_colon_path()
+            and data.params
+            and data.params[0].name == "self"
+        ):
+            data = dataclasses.replace(data, params=data.params[1:])
+
         sw = _SigWriter(signode, self.maximum_signature_line_length)
-        sw.function(parsed.data, self.state.inliner)
+        sw.function(data, self.state.inliner)
         if parsed.annotation:
             sw.annotation(parsed.annotation)
 

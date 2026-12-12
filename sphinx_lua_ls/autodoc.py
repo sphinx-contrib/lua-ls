@@ -507,6 +507,8 @@ class AutodocUtilsMixin(sphinx_lua_ls.domain.LuaContextManagerMixin):
                 "no-require-function-name",
                 "require-separator",
                 "no-require-separator",
+                "hide-self",
+                "no-hide-self",
             ]:
                 if key in self.orig_options:
                     options[key] = self.orig_options[key]

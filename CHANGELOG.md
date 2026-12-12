@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Added `:hide-self:` option that removes `self` from method signatures ([#117]).
 - Added `@doc signature` for overriding rendered signatures from code ([#116]).
 - Added signature annotations: text after `--` in a signature renders after it ([#115]).
 - Changed `lua:auto*` directives: when several signatures are given, a line with only the
@@ -285,6 +286,7 @@ Initial release.
 [#100]: https://github.com/sphinx-contrib/lua-ls/pull/100
 [#115]: https://github.com/sphinx-contrib/lua-ls/issues/115
 [#116]: https://github.com/sphinx-contrib/lua-ls/issues/116
+[#117]: https://github.com/sphinx-contrib/lua-ls/issues/117
 [#18]: https://github.com/sphinx-contrib/lua-ls/pull/18
 [#19]: https://github.com/sphinx-contrib/lua-ls/pull/19
 [#3]: https://github.com/sphinx-contrib/lua-ls/issues/3
