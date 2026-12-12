@@ -9,12 +9,17 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   # Downloads LuaLs and EmmyLua binaries for all OSes and uploads them as an
   # artifact so that the test job can re-use them without re-downloading.
   prepare:
     name: Download LuaLs
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -92,6 +97,7 @@ jobs:
           poe ci
         env:
           LUA_LS_CACHE_PATH: ~/lua_ls_release/${{ matrix.os }}
+          GITHUB_TOKEN: ${{ github.token }}
       # Lint
       - name: Check code style
         if: ${{ matrix.type == 'code style' }}

@@ -27,7 +27,7 @@ commands = [
         ], extend = true },
     ],
 ]
-pass_env = ["PYTEST*", "COVERAGE*", "LUA_LS_CACHE_PATH"]
+pass_env = ["PYTEST*", "COVERAGE*", "LUA_LS_CACHE_PATH", "GITHUB_TOKEN"]
 depends = ["coverage-clean"]
 package = "uv"
 set_env = { COVERAGE_FILE = "{env:COVERAGE_FILE:.coverage}.{envname}" }
