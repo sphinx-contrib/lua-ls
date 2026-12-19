@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- Added `lua_ls_docstring_syntax` that parses all Lua comments as RST or MyST regardless
+  of the page that includes them, and `myst` extra that installs a supported MyST version
+  ([#118]).
+- Changed apidoc to always generate `.rst` files ([#118]).
+- Deprecated `lua_ls_apidoc_format` and `format` in `lua_ls_apidoc_roots`; `"md"` now sets
+  `lua_ls_docstring_syntax = "md"` when it's unset ([#118]).
+- Fixed headings in MyST comments on MyST pages ending up outside of the object's
+  description ([#118]).
+- Fixed `@see` links from LuaLs in MyST comments ([#118]).
+
 ## [3.13.0] - 2026-12-12
 
 - Added `:hide-self:` option that removes `self` from method signatures ([#117]).
@@ -308,6 +318,7 @@ Initial release.
 [#115]: https://github.com/sphinx-contrib/lua-ls/issues/115
 [#116]: https://github.com/sphinx-contrib/lua-ls/issues/116
 [#117]: https://github.com/sphinx-contrib/lua-ls/issues/117
+[#118]: https://github.com/sphinx-contrib/lua-ls/issues/118
 [#18]: https://github.com/sphinx-contrib/lua-ls/pull/18
 [#19]: https://github.com/sphinx-contrib/lua-ls/pull/19
 [#3]: https://github.com/sphinx-contrib/lua-ls/issues/3

@@ -18,12 +18,12 @@ import sphinx.directives
 import sphinx.util
 from docutils.parsers.rst import directives
 from sphinx.util.docutils import SphinxDirective
-from sphinx.util.parsing import nested_parse_to_nodes
 
 import sphinx_lua_ls.autoindex
 import sphinx_lua_ls.domain
 import sphinx_lua_ls.inherited
 import sphinx_lua_ls.objtree
+import sphinx_lua_ls.syntax
 from sphinx_lua_ls import utils
 from sphinx_lua_ls.domain import (
     AliasSigData,
@@ -172,7 +172,7 @@ def _iter_children(
         if name in exclude:
             continue
         if name not in include and not child.is_toplevel:
-            is_undoc = not child.parsed_docstring
+            is_undoc = not child.has_docstring
             if is_undoc and not include_undoc:
                 continue
             is_private = (
@@ -462,11 +462,15 @@ class AutodocUtilsMixin(sphinx_lua_ls.domain.LuaContextManagerMixin):
         items = [(path, line)] * len(lines)
         content = docutils.statemachine.StringList(lines, items=items, source=path)
         with sphinx.util.docutils.switch_source_input(self.state, content):
-            return nested_parse_to_nodes(
-                self.state,
-                content,
-                allow_section_headings=titles,
+            return sphinx_lua_ls.syntax.parse(
+                self.state, content, self.docstring_syntax, titles
             )
+
+    @property
+    def docstring_syntax(self) -> sphinx_lua_ls.syntax.Syntax:
+        return self.lua_domain.config.docstring_syntax or (
+            sphinx_lua_ls.syntax.page_syntax(self.state)
+        )
 
     def _create_directive(
         self,
@@ -614,11 +618,11 @@ class AutodocDirectiveMixin(AutodocUtilsMixin):
     def render_root_docstring(
         self, content_node: sphinx.addnodes.desc_content, fullname: str | None
     ) -> None:
-        if self.root.parsed_docstring:
+        if self.root.has_docstring:
             nodes = self.render_docs(
                 str(self.root.docstring_file or f"<docstring for {fullname}>"),
                 self.root.line or 0,
-                self.root.parsed_docstring,
+                self.root.docstring_for(self.docstring_syntax),
                 titles=True,
             )
 
@@ -793,7 +797,7 @@ class LuaFunction(AutodocObjectMixin, sphinx_lua_ls.domain.LuaFunction):
         for i, param in enumerate(self.root.params):
             if param.docstring and "\n" in param.docstring:
                 continue
-            if param.parsed_docstring and not (i == 0 and param.name == "self"):
+            if param.has_docstring and not (i == 0 and param.name == "self"):
                 if param.type:
                     obj = self.objtree.find(param.type)
                     if obj and obj.docstring == param.docstring:
@@ -806,7 +810,7 @@ class LuaFunction(AutodocObjectMixin, sphinx_lua_ls.domain.LuaFunction):
                         or f"<docstring for {self.arguments[0]}, param {param.name}>"
                     ),
                     self.root.line or 0,
-                    param.parsed_docstring,
+                    param.docstring_for(self.docstring_syntax),
                 )
                 field_list += docutils.nodes.field(
                     "",
@@ -825,7 +829,7 @@ class LuaFunction(AutodocObjectMixin, sphinx_lua_ls.domain.LuaFunction):
         for i, param in enumerate(self.root.returns):
             if param.docstring and "\n" in param.docstring:
                 continue
-            if param.parsed_docstring:
+            if param.has_docstring:
                 if param.type:
                     obj = self.objtree.find(param.type)
                     if obj and obj.docstring == param.docstring:
@@ -838,7 +842,7 @@ class LuaFunction(AutodocObjectMixin, sphinx_lua_ls.domain.LuaFunction):
                         or f"<docstring for {self.arguments[0]}, param {param.name}>"
                     ),
                     self.root.line or 0,
-                    param.parsed_docstring,
+                    param.docstring_for(self.docstring_syntax),
                 )
                 field_list += docutils.nodes.field(
                     "",

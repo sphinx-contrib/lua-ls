@@ -36,12 +36,12 @@ class LuaDomainConfig:
     apidoc_default_options: dict[str, _t.Any] = dataclasses.field(default_factory=dict)
     apidoc_max_depth: int = 4
     apidoc_ignored_modules: set[str] = dataclasses.field(default_factory=set)
-    apidoc_format: _t.Literal["rst", "md"] = "rst"
     apidoc_separate_members: bool = False
     apidoc_roots: dict[str, dict[str, _t.Any]] = dataclasses.field(default_factory=dict)
     class_default_function_name: str | None = None
     class_default_force_non_colon: bool = False
     class_default_force_return_self: bool = False
+    docstring_syntax: _t.Literal["rst", "md"] | None = None
     maximum_signature_line_length: int | None = 50
     verbose: bool = False
 
@@ -121,7 +121,6 @@ def _api_roots(
     max_depth: int,
     options: dict[str, _t.Any],
     excludes: set[str],
-    format: str,
     separate_members: bool,
 ) -> dict[str, dict[str, _t.Any]]:
     if value is None:
@@ -153,8 +152,8 @@ def _api_roots(
             f"{name}[{mod!r}]['ignored_modules']",
             api_root.pop("ignored_modules", excludes),
         )
-        new_api_root["format"] = _str_choices(
-            f"{name}[{mod!r}]['format']", api_root.pop("format", format), ["rst", "md"]
+        new_api_root["format"] = _deprecated_apidoc_format(
+            f"{name}[{mod!r}]['format']", api_root.pop("format", None)
         )
         new_api_root["separate_members"] = _type(
             f"{name}[{mod!r}]['separate_members']",
@@ -167,6 +166,19 @@ def _api_roots(
             )
         new_value[mod] = new_api_root
     return new_value
+
+
+def _deprecated_apidoc_format(name: str, value) -> str | None:
+    if value is None:
+        return None
+    value = _str_choices(name, value, ["rst", "md"])
+    _logger.warning(
+        "%s is deprecated and will be removed in v4.0: apidoc always generates "
+        ".rst files; use lua_ls_docstring_syntax to choose the syntax of Lua comments",
+        name,
+        type="lua-ls",
+    )
+    return value
 
 
 def _excludes(name: str, value) -> set[str]:
@@ -271,13 +283,9 @@ def set_options(app: sphinx.application.Sphinx):
             "lua_ls_apidoc_ignored_modules", config["lua_ls_apidoc_ignored_modules"]
         )
 
-    if config["lua_ls_apidoc_format"] is not None:
-        domain_config.apidoc_format = _t.cast(
-            _t.Literal["rst", "md"],
-            _str_choices(
-                "lua_ls_apidoc_format", config["lua_ls_apidoc_format"], ["rst", "md"]
-            ),
-        )
+    apidoc_format = _deprecated_apidoc_format(
+        "lua_ls_apidoc_format", config["lua_ls_apidoc_format"]
+    )
 
     if config["lua_ls_apidoc_separate_members"] is not None:
         domain_config.apidoc_separate_members = _type(
@@ -293,7 +301,6 @@ def set_options(app: sphinx.application.Sphinx):
         domain_config.apidoc_max_depth,
         domain_config.apidoc_default_options,
         domain_config.apidoc_ignored_modules,
-        domain_config.apidoc_format,
         domain_config.apidoc_separate_members,
     )
 
@@ -316,6 +323,16 @@ def set_options(app: sphinx.application.Sphinx):
             "lua_ls_class_default_force_return_self",
             config["lua_ls_class_default_force_return_self"],
             bool,
+        )
+
+    if config["lua_ls_docstring_syntax"] is not None:
+        domain_config.docstring_syntax = _t.cast(
+            _t.Literal["rst", "md"],
+            _str_choices(
+                "lua_ls_docstring_syntax",
+                config["lua_ls_docstring_syntax"],
+                ["rst", "md"],
+            ),
         )
 
     if config["lua_ls_maximum_signature_line_length"] is not None:
@@ -343,6 +360,24 @@ def set_options(app: sphinx.application.Sphinx):
             handler.setFormatter(logging.ColorizeFormatter())
             root_logger.logger.addHandler(handler)
             root_logger.setLevel("DEBUG")
+
+    apidoc_formats = {apidoc_format}
+    apidoc_formats.update(
+        root["format"] for root in domain_config.apidoc_roots.values()
+    )
+    if domain_config.docstring_syntax is None and "md" in apidoc_formats:
+        _logger.warning(
+            "parsing all Lua comments as MyST because apidoc format is 'md'; "
+            "set lua_ls_docstring_syntax = 'md' to keep this after v4.0",
+            type="lua-ls",
+        )
+        domain_config.docstring_syntax = "md"
+
+    if domain_config.docstring_syntax == "md" and "myst_parser" not in app.extensions:
+        raise ConfigError(
+            "lua_ls_docstring_syntax = 'md' requires MyST: "
+            "install sphinx-lua-ls[myst] and add 'myst_parser' to extensions"
+        )
 
     domain = _t.cast(sphinx_lua_ls.domain.LuaDomain, app.env.get_domain("lua"))
     domain.config = domain_config

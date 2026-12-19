@@ -177,8 +177,24 @@ You'll need a Python installation and a Sphinx project to start with Sphinx-LuaL
 
             lua_ls_backend = "luals"
 
-4. If you plan to use Markdown in code comments, install the `MySt`_ plugin for Sphinx
-   and add it to the ``extensions`` list in your ``conf.py``.
+4. If you plan to use Markdown in code comments, install Sphinx-LuaLs
+   with the `MySt`_ plugin:
+
+   .. code-block:: console
+
+      $ pip install 'sphinx-lua-ls[myst]'
+
+   Then add it to the ``extensions`` list in your ``conf.py``, and tell
+   Sphinx-LuaLs to parse comments as Markdown:
+
+   .. code-block:: python
+
+      extensions = [
+          "sphinx_lua_ls",
+          "myst_parser",
+      ]
+
+      lua_ls_docstring_syntax = "md"
 
 .. _instructions at github:
    https://github.com/EmmyLuaLs/emmylua-analyzer-rust?tab=readme-ov-file#-installation

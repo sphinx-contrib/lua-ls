@@ -67,10 +67,10 @@ can be slightly different:
 
       .. note::
 
-         By default, Sphinx-LuaLs will parse object comments as ReStructured Text,
-         not as MarkDown. If you plan to use Markdown in code comments,
-         install the `MySt`_ plugin for Sphinx and invoke
-         :rst:dir:`lua:autoobject` from a markdown file.
+         By default, Sphinx-LuaLs parses object comments with the syntax
+         of the page that includes them. If you write code comments in Markdown,
+         set :py:data:`lua_ls_docstring_syntax` to ``"md"`` to parse them
+         with `MySt`_ regardless of the page's syntax.
 
    .. tab-item:: LuaLs
       :sync: luals
@@ -110,10 +110,10 @@ can be slightly different:
 
       .. note::
 
-         By default, Sphinx-LuaLs will parse object comments as ReStructured Text,
-         not as MarkDown. If you plan to use Markdown in code comments,
-         install the `MySt`_ plugin for Sphinx and invoke include
-         :rst:dir:`lua:autoobject` from a markdown file.
+         By default, Sphinx-LuaLs parses object comments with the syntax
+         of the page that includes them. If you write code comments in Markdown,
+         set :py:data:`lua_ls_docstring_syntax` to ``"md"`` to parse them
+         with `MySt`_ regardless of the page's syntax.
 
          Make sure to separate comment markers from documentation with a space.
          Otherwise, Sphinx-LuaLs will not be able to tell your comments apart

@@ -163,8 +163,7 @@ Settings
    :py:data:`max_depth <lua_ls_apidoc_max_depth>`,
    :py:data:`options <lua_ls_apidoc_default_options>`,
    :py:data:`ignored_modules <lua_ls_apidoc_ignored_modules>`,
-   :py:data:`separate_members <lua_ls_apidoc_separate_members>`,
-   and :py:data:`format <lua_ls_apidoc_format>`:
+   and :py:data:`separate_members <lua_ls_apidoc_separate_members>`:
 
    .. code-block:: python
 
@@ -175,7 +174,6 @@ Settings
               "options": {
                   "undoc-members": "",
               },
-              "format": "md",
           },
       }
 
@@ -248,6 +246,34 @@ Settings
 
    Format for generated files. Can be either ``"rst"`` or ``"md"``.
 
+   .. deprecated:: 3.14.0
+
+      Apidoc always generates ``.rst`` files. To parse Lua comments as Markdown,
+      set :py:data:`lua_ls_docstring_syntax` to ``"md"``.
+
+      Until this option is removed in v4.0, setting it or ``format``
+      in :py:data:`lua_ls_apidoc_roots` to ``"md"`` parses all Lua comments
+      as Markdown when :py:data:`lua_ls_docstring_syntax` is not set.
+
+.. py:data:: lua_ls_docstring_syntax
+   :type: str | None
+
+   Syntax of Lua comments: ``"rst"`` for reStructuredText,
+   or ``"md"`` for Markdown parsed by `MySt`_.
+
+   By default, comments are parsed with the syntax of the page that
+   includes them. Set this option when your pages and your comments
+   use different syntaxes, for example when pages are written in RST,
+   but comments are written in Markdown so that IDEs render them properly.
+
+   This option applies to descriptions of objects, parameters and return
+   values. Content written in a directive's body on the page always uses
+   the page's syntax.
+
+   Parsing comments as Markdown requires MySt. Install it with
+   ``pip install sphinx-lua-ls[myst]``, and add ``"myst_parser"``
+   to ``extensions`` in your ``conf.py``.
+
 .. py:data:: lua_ls_maximum_signature_line_length
    :type: int | None
 
@@ -266,3 +292,5 @@ Settings
    Prints debug logs from sphinx-lua-ls without raising verbosity level
    of other Sphinx loggers. Set to ``True`` to see object tree discovered
    by lua analyzer.
+
+.. _MySt: https://myst-parser.readthedocs.io/en/latest/index.html

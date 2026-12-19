@@ -87,11 +87,16 @@ class DocstringMixin:
     #: Additional signatures for `parsed_signatures`.
     inferred_signatures: list[str] = dataclasses.field(default_factory=list)
 
-    @functools.cached_property
-    def parsed_docstring(self) -> str | None:
-        if not hasattr(self, "_parsed_docstring"):
+    @property
+    def has_docstring(self) -> bool:
+        """
+        Whether docstring has any text besides ``!doc`` directives.
+
+        """
+
+        if not hasattr(self, "_parsed_see"):
             self._parse_docstring()
-        return self._parsed_docstring
+        return bool(self._parsed_body or self._parsed_see)
 
     @functools.cached_property
     def parsed_options(self) -> dict[str, str]:
@@ -111,9 +116,33 @@ class DocstringMixin:
             self._parse_docstring()
         return self._parsed_signatures
 
+    def docstring_for(self, syntax: _t.Literal["rst", "md"]) -> str:
+        """
+        Return docstring with generated markup written in the given syntax.
+
+        """
+
+        if not hasattr(self, "_parsed_see"):
+            self._parse_docstring()
+        docs, see = self._parsed_body, self._parsed_see
+        if not see:
+            return docs
+        if syntax == "rst":
+            refs = [f":lua:obj:`{typ}`{doc}" for typ, doc in see]
+        else:
+            refs = [f"{{lua:obj}}`{typ}`{doc}" for typ, doc in see]
+        if len(refs) > 1:
+            lines = ["", "See:", ""] + [
+                line for ref in refs for line in (f"- {ref}", "")
+            ]
+        else:
+            lines = ["", f"See {refs[0]}"]
+        return docs + "\n".join(lines)
+
     def _parse_docstring(self):
         if not self.docstring:
-            self._parsed_docstring = None
+            self._parsed_body = ""
+            self._parsed_see = []
             self._parsed_options = self.inferred_options
             self._parsed_doctype = self.inferred_doctype
             self._parsed_signatures = self.inferred_signatures
@@ -139,7 +168,7 @@ class DocstringMixin:
             else:
                 see_section = ""
 
-            see_lines = []
+            see_lines: list[tuple[str, str]] = []
             rejected_see_lines = []
             for see_line in see_section.splitlines():
                 if match := re.match(
@@ -159,7 +188,7 @@ class DocstringMixin:
                     doc = match.group("doc") or match.group("rejected_doc") or ""
                     if doc:
                         doc = ": " + doc
-                    see_lines.append(f":lua:obj:`{typ}`{doc}")
+                    see_lines.append((typ, doc))
                 else:
                     rejected_see_lines.append(see_line)
             else:
@@ -182,27 +211,19 @@ class DocstringMixin:
                     doc = doc.strip()
                     if doc:
                         doc = ": " + doc
-                    see_lines.append(f":lua:obj:`{typ}`{doc}")
+                    see_lines.append((typ, doc))
                     docs = docs.replace(match.group(0), "")
 
             if rejected_see_lines:
                 docs += "\n\nSee:\n" + "\n".join(rejected_see_lines)
 
             docs = textwrap.dedent(docs)
-
-            if len(see_lines) > 1:
-                see_lines = ["", "See:", ""] + [
-                    nl for l in see_lines for nl in (f"- {l}", "")
-                ]
-            else:
-                see_lines = [""] + [f"See {l}" for l in see_lines]
-
-            if see_lines:
-                docs += "\n".join(see_lines)
         else:
+            see_lines = []
             docs = textwrap.dedent(docs)
 
-        self._parsed_docstring = docs
+        self._parsed_body = docs
+        self._parsed_see = see_lines
 
     def _parse_options(self, docs: str):
         options: dict[str, str] = self.inferred_options

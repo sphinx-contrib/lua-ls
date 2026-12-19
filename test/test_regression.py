@@ -447,40 +447,14 @@ def test_autodoc_roots(app, name, file_regression):
             "rst",
             marks=pytest.mark.sphinx(
                 srcdir="apidoc-rst",
-                confoverrides={
-                    "lua_ls_apidoc_format": "rst",
-                    "lua_ls_apidoc_separate_members": False,
-                },
-            ),
-        ),
-        pytest.param(
-            "md",
-            marks=pytest.mark.sphinx(
-                srcdir="apidoc-md",
-                confoverrides={
-                    "lua_ls_apidoc_format": "md",
-                    "lua_ls_apidoc_separate_members": False,
-                },
+                confoverrides={"lua_ls_apidoc_separate_members": False},
             ),
         ),
         pytest.param(
             "rst-sep",
             marks=pytest.mark.sphinx(
                 srcdir="apidoc-rst-sep",
-                confoverrides={
-                    "lua_ls_apidoc_format": "rst",
-                    "lua_ls_apidoc_separate_members": True,
-                },
-            ),
-        ),
-        pytest.param(
-            "md-sep",
-            marks=pytest.mark.sphinx(
-                srcdir="apidoc-md-sep",
-                confoverrides={
-                    "lua_ls_apidoc_format": "md",
-                    "lua_ls_apidoc_separate_members": True,
-                },
+                confoverrides={"lua_ls_apidoc_separate_members": True},
             ),
         ),
     ],
@@ -499,6 +473,72 @@ def test_apidoc(app, name, data_regression, file_regression):
         },
         basename=f"apidoc-{name}",
     )
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="requires case-sensitive system")
+@pytest.mark.sphinx("html", testroot="apidoc", copy_test_root=True)
+@pytest.mark.parametrize(
+    ("expected_syntax", "expected_warnings"),
+    [
+        pytest.param(
+            "md",
+            ["lua_ls_apidoc_format is deprecated", "parsing all Lua comments as MyST"],
+            marks=pytest.mark.sphinx(
+                srcdir="apidoc-deprecated-md",
+                confoverrides={"lua_ls_apidoc_format": "md"},
+            ),
+        ),
+        pytest.param(
+            "md",
+            ["lua_ls_apidoc_roots['mod']['format'] is deprecated"],
+            marks=pytest.mark.sphinx(
+                srcdir="apidoc-deprecated-root-md",
+                confoverrides={
+                    "lua_ls_apidoc_roots": {"mod": {"path": "api", "format": "md"}}
+                },
+            ),
+        ),
+        pytest.param(
+            "rst",
+            ["lua_ls_apidoc_format is deprecated"],
+            marks=pytest.mark.sphinx(
+                srcdir="apidoc-deprecated-md-explicit-rst",
+                confoverrides={
+                    "lua_ls_apidoc_format": "md",
+                    "lua_ls_docstring_syntax": "rst",
+                },
+            ),
+        ),
+    ],
+)
+def test_apidoc_deprecated_format(app, expected_syntax, expected_warnings):
+    app.build()
+    files = [p.name for p in (pathlib.Path(app.srcdir) / "api").iterdir()]
+    assert files
+    assert all(name.endswith(".rst") for name in files)
+    warnings = app.warning.getvalue()
+    for message in expected_warnings:
+        assert message in warnings
+    if expected_syntax == "rst":
+        assert "parsing all Lua comments as MyST" not in warnings
+    assert app.env.get_domain("lua").config.docstring_syntax == expected_syntax
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="requires case-sensitive system")
+@pytest.mark.sphinx(
+    "html",
+    testroot="apidoc",
+    copy_test_root=True,
+    srcdir="apidoc-deprecated-format-removed",
+)
+def test_apidoc_deprecated_format_removal_rereads(make_app, app_params):
+    args, kwargs = app_params
+    make_app(
+        *args, **{**kwargs, "confoverrides": {"lua_ls_apidoc_format": "md"}}
+    ).build()
+    app = make_app(*args, **kwargs)
+    app.build()
+    assert "config changed ('lua_ls_apidoc_format')" in app.status.getvalue()
 
 
 @pytest.mark.sphinx("html", testroot="autodoc-disabled")

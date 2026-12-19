@@ -127,7 +127,7 @@ def test_signatures_from_docstring():
     )
     assert fn.parsed_signatures == ["(a: integer)", "<T>(x: T): T"]
     assert "signature" not in fn.parsed_options
-    assert "!doc" not in (fn.parsed_docstring or "")
+    assert "!doc" not in fn.docstring_for("rst")
 
 
 def test_signatures_inferred_first():
@@ -174,3 +174,44 @@ def test_class_body_ctor():
     assert domain.LuaClass.parse_signature_body("(x: T)") == domain.FunctionSigData(
         [], [utils.SigParam("x", "T")], []
     )
+
+
+def test_see_single():
+    obj = objtree.Object(
+        docstring="Text.\n\nSee: [Foo](file:///x) the foo", needs_cleanup=True
+    )
+    rst = obj.docstring_for("rst")
+    md = obj.docstring_for("md")
+    assert rst.endswith("See :lua:obj:`Foo`: the foo")
+    assert md.endswith("See {lua:obj}`Foo`: the foo")
+
+
+def test_see_list_md():
+    obj = objtree.Object(
+        docstring="Text.\n\nSee:\n  * [Foo](file:///x) the foo\n  * ~Bar~ \n",
+        needs_cleanup=True,
+    )
+    md = obj.docstring_for("md")
+    assert "- {lua:obj}`Foo`:" in md
+    assert "- {lua:obj}`Bar`" in md
+    assert ":lua:obj:" not in md
+
+
+def test_docstring_for_without_see():
+    obj = objtree.Object(docstring="Just *text*.")
+    assert obj.docstring_for("md") == obj.docstring_for("rst") == "Just *text*."
+
+
+@pytest.mark.parametrize(
+    ("docstring", "expected"),
+    [
+        (None, False),
+        ("!doc signature: (a)", False),
+        ("Text.", True),
+        ("See: [Foo](file:///x)", True),
+    ],
+)
+def test_has_docstring(docstring, expected):
+    obj = objtree.Function(docstring=docstring, needs_cleanup=True)
+    assert obj.has_docstring is expected
+    assert bool(obj.docstring_for("rst")) is expected

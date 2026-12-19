@@ -3,42 +3,29 @@ Generating API references
 
 :rst:dir:`lua:autoobject` allows recursively generating documentation,
 however it all ends up on a single page. If you want to give a separate page
-for every module, you'll need to create multiple ``.rst`` or ``.md`` files.
+for every module, you'll need to create multiple ``.rst`` files.
 Fortunately, Sphinx-LuaLs can do this for you.
 
 Add :py:data:`lua_ls_apidoc_roots` option to the ``conf.py``, and provide a mapping
 from module names to directories (relative to the location of ``conf.py``)
-where generated ``.rst`` or ``.md`` files should be placed.
+where generated ``.rst`` files should be placed.
 
 For example, to generate API reference for module ``moduleName``
 in directory ``moduleDirectory``, add the following:
 
-.. tab-set::
-   :sync-group: lang
+.. code-block:: python
 
-   .. tab-item:: RST
-      :sync: rst
+   lua_ls_apidoc_roots = {
+      "moduleName": "moduleDirectory",
+   }
 
-      .. code-block:: python
+Generated files are always written in reStructuredText. If you write
+code comments in Markdown, set :py:data:`lua_ls_docstring_syntax` to ``"md"``.
 
-         lua_ls_apidoc_roots = {
-            "moduleName": "moduleDirectory",
-         }
-
-   .. tab-item:: Markdown
-      :sync: md
-
-      .. code-block:: python
-
-         lua_ls_apidoc_format = "md"
-         lua_ls_apidoc_roots = {
-            "moduleName": "moduleDirectory",
-         }
-
-Upon start, Sphinx-LuaLs will recursively create ``.rst`` or ``.md`` files
+Upon start, Sphinx-LuaLs will recursively create ``.rst`` files
 in ``moduleDirectory``. ``moduleDirectory/index`` will contain reference for
 ``moduleName``. Then, for every submodule of ``moduleName``, there will be another
-``.rst`` or ``.md`` generated.
+``.rst`` generated.
 
 .. warning::
 
@@ -55,8 +42,7 @@ Settings
 You can override default settings using :py:data:`lua_ls_apidoc_max_depth`,
 :py:data:`lua_ls_apidoc_default_options`,
 :py:data:`lua_ls_apidoc_ignored_modules`,
-:py:data:`lua_ls_apidoc_separate_members`,
-and :py:data:`lua_ls_apidoc_format`;
+and :py:data:`lua_ls_apidoc_separate_members`;
 see `settings <settings.html>`_ for more info.
 
 For example, here's how to enable documentation for members without description,

@@ -176,7 +176,6 @@ def run_apidoc(
                 options=params["options"],
                 depth=params["max_depth"],
                 mod_filter=mod_filter,
-                format=params["format"],
                 separate_members=params["separate_members"],
             )
 
@@ -217,11 +216,12 @@ def setup(app: sphinx.application.Sphinx):
     app.add_config_value("lua_ls_apidoc_default_options", None, rebuild="")
     app.add_config_value("lua_ls_apidoc_max_depth", None, rebuild="")
     app.add_config_value("lua_ls_apidoc_ignored_modules", None, rebuild="")
-    app.add_config_value("lua_ls_apidoc_format", None, rebuild="")
+    app.add_config_value("lua_ls_apidoc_format", None, rebuild="env")
     app.add_config_value("lua_ls_apidoc_separate_members", None, rebuild="")
     app.add_config_value("lua_ls_class_default_function_name", None, rebuild="env")
     app.add_config_value("lua_ls_class_default_force_non_colon", None, rebuild="env")
     app.add_config_value("lua_ls_class_default_force_return_self", None, rebuild="env")
+    app.add_config_value("lua_ls_docstring_syntax", None, rebuild="env")
     app.add_config_value("lua_ls_maximum_signature_line_length", 50, rebuild="env")
     app.add_config_value("lua_ls_verbose", False, rebuild="")
 

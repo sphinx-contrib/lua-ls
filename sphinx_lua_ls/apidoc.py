@@ -24,7 +24,7 @@ _ENV.filters["h2"] = lambda title: f"{title}\n{'-' * len(title)}"  # type: ignor
 _ENV.filters["h3"] = lambda title: f"{title}\n{'~' * len(title)}"  # type: ignore
 _ENV.filters["mangle"] = lambda name: _mangle_filename(name)  # type: ignore
 
-_TEMPLATE_RST = _ENV.from_string(
+_TEMPLATE = _ENV.from_string(
     """{{ title | h1 }}
 
 .. lua:currentmodule:: {{ parent_modname }}
@@ -44,29 +44,6 @@ _TEMPLATE_RST = _ENV.from_string(
 """.lstrip()
 )
 
-_TEMPLATE_MD = _ENV.from_string(
-    """# {{ title }}
-
-```{lua:currentmodule} {{ parent_modname }}
-```
-
-```{lua:autoobject} {{ fullname }}
-{% for option, value in options.items() %}:{{ option }}: {{ value }}
-{% endfor %}
-```
-
-{% if submodules %}
-```{toctree}
-:hidden:
-
-{% for child_fullname in submodules %}
-{{ child_fullname | mangle }}.md
-{% endfor %}
-```
-{% endif %}
-""".lstrip()
-)
-
 
 def generate(
     outdir: pathlib.Path,
@@ -77,7 +54,6 @@ def generate(
     options: dict[str, Any],
     depth: int,
     mod_filter: Callable[[str], Any],
-    format: str,
     separate_members: bool,
 ):
     dir_is_case_sensitive = _make_case_sensitive(dir)
@@ -100,7 +76,6 @@ def generate(
         options=options,
         mod_filter=mod_filter,
         files=files,
-        format=format,
         separate_members=separate_members,
         is_toplevel=True,
     )
@@ -139,7 +114,6 @@ def _generate(
     options: dict[str, Any],
     mod_filter: Callable[[str], Any],
     files: set[str],
-    format: str,
     separate_members: bool,
     is_toplevel: bool,
     is_global: bool = False,
@@ -209,18 +183,8 @@ def _generate(
     else:
         lname = "Object"
 
-    match format:
-        case "rst":
-            template = _TEMPLATE_RST
-            title = f"{lname} ``{fullname}``"
-        case "md":
-            template = _TEMPLATE_MD
-            title = f"{lname} `{fullname}`"
-        case _:
-            raise sphinx.errors.ConfigError(f"unknown apidoc format {format}")
-
-    page = template.render(
-        title=title,
+    page = _TEMPLATE.render(
+        title=f"{lname} ``{fullname}``",
         fullname=fullname,
         options=autodoc_options,
         submodules=submodules,
@@ -228,9 +192,9 @@ def _generate(
     )
 
     if is_toplevel:
-        filepath = dir / f"index.{format}"
+        filepath = dir / "index.rst"
     else:
-        filepath = dir / f"{_mangle_filename(fullname)}.{format}"
+        filepath = dir / f"{_mangle_filename(fullname)}.rst"
     if not filepath.exists() or filepath.read_text() != page:
         filepath.write_text(page)
     files.add(str(filepath))
@@ -245,7 +209,6 @@ def _generate(
             options=options,
             mod_filter=mod_filter,
             files=files,
-            format=format,
             separate_members=separate_members,
             is_toplevel=False,
             is_global=child_is_global,

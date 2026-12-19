@@ -1090,6 +1090,11 @@ dependencies = [
     { name = "sphinx" },
 ]
 
+[package.optional-dependencies]
+myst = [
+    { name = "myst-parser" },
+]
+
 [package.dev-dependencies]
 ci = [
     { name = "pytest-cov" },
@@ -1135,10 +1140,12 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "myst-parser", marker = "extra == 'myst'", specifier = ">=4.0,<6" },
     { name = "pygithub", specifier = ">=1.59,<3.0" },
     { name = "requests", specifier = "~=2.31" },
     { name = "sphinx", specifier = ">=8.0,<10.0" },
 ]
+provides-extras = ["myst"]
 
 [package.metadata.requires-dev]
 ci = [
