@@ -5,12 +5,19 @@
 - Added `lua_ls_docstring_syntax` that parses all Lua comments as RST or MyST regardless
   of the page that includes them, and `myst` extra that installs a supported MyST version
   ([#118]).
+- Added `Class:method` reference targets, which resolve to `Class.method`.
 - Changed apidoc to always generate `.rst` files ([#118]).
 - Deprecated `lua_ls_apidoc_format` and `format` in `lua_ls_apidoc_roots`; `"md"` now sets
   `lua_ls_docstring_syntax = "md"` when it's unset ([#118]).
 - Fixed headings in MyST comments on MyST pages ending up outside of the object's
   description ([#118]).
 - Fixed `@see` links from LuaLs in MyST comments ([#118]).
+- Fixed `Class:method(...)` signatures in function and method directives being read as
+  `Class` with return type `method(...)`; they now document `Class.method`.
+  `lua:method` and `lua:classmethod` add `self` as the first parameter,
+  `lua:function` and `lua:staticmethod` warn about the colon. `lua:autoobject` and
+  function `lua:auto*` directives accept such names as well.
+- Fixed `lua:auto*` directives crashing the build on incorrect object names.
 
 ## [3.13.0] - 2026-12-12
 

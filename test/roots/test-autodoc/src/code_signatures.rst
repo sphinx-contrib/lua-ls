@@ -30,3 +30,9 @@ Code signatures
 
    .. lua:autodata:: code_signatures.data --(since v2)
       :no-index:
+
+   .. lua:automethod:: object_types.class_members:method
+      :no-index:
+
+   .. lua:autoobject:: object_types.class_members:method(fromDirective)
+      :no-index:

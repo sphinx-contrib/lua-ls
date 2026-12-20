@@ -59,6 +59,13 @@ Refs
 
    Ref with explicit title: :lua:obj:`explicit.title <ref_processing.classmethod>`.
 
+   Ref to a method declared with a colon: :lua:meth:`ref_processing.colonClass.method`.
+
+   Ref with a colon: :lua:meth:`ref_processing.colonClass:method`,
+   :lua:meth:`ref_processing.colonClass:method()`,
+   :lua:meth:`~ref_processing.colonClass:method`,
+   :lua:obj:`explicit.title <ref_processing.colonClass:method>`.
+
 Targets
 -------
 
@@ -73,6 +80,8 @@ Targets
 .. lua:classmethod:: classmethod
 
 .. lua:staticmethod:: staticmethod
+
+.. lua:method:: colonClass:method
 
 .. lua:data:: deprecated
    :deprecated:

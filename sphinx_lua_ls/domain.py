@@ -735,6 +735,27 @@ class LuaFunction(LuaObject[FunctionSigData]):
 
     """
 
+    def parse_signature(self, sig: str) -> Signature[FunctionSigData]:
+        body, annotation = utils.separate_annotation(sig)
+        name, rest = utils.separate_name_prefix(body, allow_colon=True)
+        data = self.parse_signature_body(rest)
+        if utils.method_colon_index(name) != -1:
+            if not self.use_colon_path():
+                logger.warning(
+                    "colon in %s implies self, which lua:%s doesn't take; "
+                    "use a dot, or lua:method",
+                    name,
+                    self.objtype,
+                    type="lua-ls",
+                    location=self.get_location(),
+                )
+            elif not data.params or data.params[0].name != "self":
+                data = dataclasses.replace(
+                    data, params=[utils.SigParam("self", ""), *data.params]
+                )
+            name = utils.replace_method_colon(name)
+        return Signature(sig, name, data, annotation)
+
     @staticmethod
     def parse_signature_body(body: str) -> FunctionSigData:
         generics, sig = utils.separate_paren_prefix(body, ("<", ">"))
@@ -1182,10 +1203,10 @@ class LuaXRefRole(XRefRole):
             # parts of the contents
             if title[0:1] == "~":
                 title = title[1:]
-                dot = title.rfind(".")
-                if dot != -1:
-                    title = title[dot + 1 :]
-        return title, target
+                sep = max(title.rfind("."), utils.method_colon_index(title))
+                if sep != -1:
+                    title = title[sep + 1 :]
+        return title, utils.replace_method_colon(target)
 
 
 class LuaDomain(Domain):

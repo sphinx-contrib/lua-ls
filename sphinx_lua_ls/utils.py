@@ -18,6 +18,12 @@ logger = logging.getLogger("sphinx_lua_ls")
 #: Regexp for parsing a single Lua identifier.
 _OBJECT_NAME_RE = re.compile(r"^\s*(?P<name>[\w-]+)\s*")
 
+#: A method name after a colon, as in ``Class:method``.
+_METHOD_NAME_RE = re.compile(r":(?P<name>\w[\w-]*)\s*")
+
+#: The colon of ``Class:method`` at the end of a name or a reference target.
+_METHOD_COLON_RE = re.compile(r"(?<=[\w\]]):(?=\w[\w-]*(?:\(\))?\s*$)")
+
 #: A single function parameter name.
 _PARAM_NAME_RE = re.compile(r"^\s*[\w-]+\s*$")
 
@@ -57,7 +63,7 @@ def handle_signature_errors(handler):
     return fn
 
 
-def separate_name_prefix(sig: str) -> tuple[str, str]:
+def separate_name_prefix(sig: str, allow_colon: bool = False) -> tuple[str, str]:
     name_components = []
     sig = sig.lstrip()
     while sig:
@@ -70,6 +76,19 @@ def separate_name_prefix(sig: str) -> tuple[str, str]:
             name_components.append(f"[{normalize_type(name)}]")
         elif match := _OBJECT_NAME_RE.match(sig):
             name_components.append(match.group("name"))
+            # `name: type` and `name :type` are return types, `name:method` is not.
+            if allow_colon and (
+                method := _METHOD_NAME_RE.match(sig, match.end("name"))
+            ):
+                rest = sig[method.end() :]
+                if rest.startswith((".", "[")) or _METHOD_NAME_RE.match(
+                    sig, method.end("name")
+                ):
+                    raise ValueError(
+                        f"name can't continue after :{method.group('name')}"
+                    )
+                name = ".".join(name_components) + ":" + method.group("name")
+                return name, rest
             sig = sig[match.end() :]
         else:
             if seen_dot_prefix:
@@ -78,6 +97,15 @@ def separate_name_prefix(sig: str) -> tuple[str, str]:
     if not name_components:
         raise ValueError("incorrect object name")
     return ".".join(name_components), sig
+
+
+def method_colon_index(name: str) -> int:
+    match = _METHOD_COLON_RE.search(name)
+    return match.start() if match else -1
+
+
+def replace_method_colon(name: str) -> str:
+    return _METHOD_COLON_RE.sub(".", name)
 
 
 def make_ref_title(fullname: str, objtype: str, config: sphinx.config.Config):

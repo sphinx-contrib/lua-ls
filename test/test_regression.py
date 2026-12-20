@@ -108,6 +108,9 @@ def test_intersphinx(app, ver):
                 "module signature_errors can't have signature overrides",
                 "lua:autodata can't be used on function signature_errors.Cls.method",
                 "module signature_errors.Cls.sub can't have signature overrides",
+                "incorrect lua:autoobject signature '.x': incorrect object name",
+                "incorrect lua:autofunction signature 'signature_errors.Cls:method.x': "
+                "name can't continue after :method",
             ],
         ),
     ],
@@ -262,6 +265,51 @@ def test_code_signatures_annotations_emmylua(app):
     assert any(sig.endswith("(x: integer) (since v2)") for sig in ctor)
     assert any(sig.endswith("(s: string) (before v1.2.3)") for sig in ctor)
     assert "AnnotatedCtor" not in app.warning.getvalue()
+
+
+@pytest.mark.sphinx("html", testroot="doc")
+@pytest.mark.test_params(shared_result="test_regression")
+def test_colon_names(app):
+    app.build()
+
+    def sigs(name):
+        return _signatures(app, name, "src/colon_names")
+
+    assert sigs("ColonNames.ColonNames.inside") == ["ColonNames:inside(self)"]
+    assert sigs("ColonNames.method") == ["ColonNames:method(self, x: integer): string"]
+    assert sigs("ColonNames.overloads") == [
+        "ColonNames:overloads(self, x: integer)",
+        "ColonNames:overloads(self, x: integer, y: integer)",
+    ]
+    assert sigs("ColonNames.explicitSelf") == [
+        "ColonNames:explicitSelf(self, x: integer)"
+    ]
+    assert sigs("ColonNames.hidden") == ["ColonNames:hidden(x: integer)"]
+    assert sigs("ColonNames.dotted") == ["ColonNames:dotted(x: integer)"]
+    assert sigs("ColonNames.classmethod") == [
+        "classmethod ColonNames:classmethod(self, x: integer)"
+    ]
+    assert sigs("ColonNames.func") == ["ColonNames.func(x: integer)"]
+    assert sigs("ColonNames.staticmethod") == [
+        "staticmethod ColonNames.staticmethod(x: integer)"
+    ]
+
+    doctree = app.env.get_doctree("src/colon_names")
+    assert "lua-ColonNames.ColonNames.inside" in doctree.ids
+
+    warnings = [
+        line for line in app.warning.getvalue().splitlines() if "colon_names" in line
+    ]
+    assert len(warnings) == 3
+    assert "colon in ColonNames:func implies self, which lua:function" in warnings[0]
+    assert (
+        "colon in ColonNames:staticmethod implies self, which lua:staticmethod"
+        in warnings[1]
+    )
+    assert (
+        "incorrect method signature 'ColonNames:bad.name()': "
+        "name can't continue after :bad"
+    ) in warnings[2]
 
 
 def _hide_self_signatures(app, name: str) -> list[str]:

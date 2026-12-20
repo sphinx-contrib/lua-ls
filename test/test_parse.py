@@ -24,6 +24,50 @@ def test_separate_paren_prefix(sig, expected):
 
 
 @pytest.mark.parametrize(
+    ("sig", "allow_colon", "expected"),
+    [
+        ("A.f(x): T", False, ("A.f", "(x): T")),
+        ("A:f(x): T", False, ("A", ":f(x): T")),
+        ("A:f(x): T", True, ("A:f", "(x): T")),
+        ("a.B:f<T>(x: T)", True, ("a.B:f", "<T>(x: T)")),
+        ("  A:f  ", True, ("A:f", "")),
+        ("A:f: T", True, ("A:f", ": T")),
+        ("A:f :T", True, ("A:f", ":T")),
+        ("f: T", True, ("f", ": T")),
+        ("f :T", True, ("f", ":T")),
+        ("f(): T", True, ("f", "(): T")),
+        ("f:-> T", True, ("f", ":-> T")),
+    ],
+)
+def test_separate_name_prefix(sig, allow_colon, expected):
+    assert utils.separate_name_prefix(sig, allow_colon) == expected
+
+
+@pytest.mark.parametrize("sig", ["A:f.g", "A:f .g", "A:f[x]", "A:f:g()"])
+def test_separate_name_prefix_after_method(sig):
+    with pytest.raises(ValueError, match="name can't continue after :f"):
+        utils.separate_name_prefix(sig, allow_colon=True)
+
+
+@pytest.mark.parametrize(
+    ("name", "index", "replaced"),
+    [
+        ("A:f", 1, "A.f"),
+        ("a.B:f()", 3, "a.B.f()"),
+        ("a.[x]:f", 5, "a.[x].f"),
+        ("A.f", -1, "A.f"),
+        ("A: f", -1, "A: f"),
+        ("A:f.g", -1, "A:f.g"),
+        ("[fun():T]", -1, "[fun():T]"),
+        ("[fun(x:T)]", -1, "[fun(x:T)]"),
+    ],
+)
+def test_method_colon(name, index, replaced):
+    assert utils.method_colon_index(name) == index
+    assert utils.replace_method_colon(name) == replaced
+
+
+@pytest.mark.parametrize(
     ("sig", "expected"),
     [
         ("foo(a, b, c) --(before v1.2.3)", ("foo(a, b, c)", "(before v1.2.3)")),

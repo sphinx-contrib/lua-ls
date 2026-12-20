@@ -1105,9 +1105,16 @@ class AutoObjectDirective(AutodocUtilsMixin):
         signatures: list[str] = []
         has_signature_overrides = False
         name = None
+        allow_colon = self.kind_override in (None, Kind.Function)
         for sig in self.get_signatures():
             body, annotation = utils.separate_annotation(sig)
-            sig_name, sig_rest = utils.separate_name_prefix(body)
+            try:
+                sig_name, sig_rest = utils.separate_name_prefix(body, allow_colon)
+            except ValueError as e:
+                raise self.error(
+                    f"incorrect {self.name} signature {sig!r}: {e}"
+                ) from None
+            sig_name = utils.replace_method_colon(sig_name)
             if annotation:
                 sig_rest = f"{sig_rest} --{annotation}"
             signatures.append(sig_rest)
