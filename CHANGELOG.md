@@ -7,6 +7,11 @@
   ([#118]).
 - Added `Class:method` reference targets, which resolve to `Class.method`.
 - Changed apidoc to always generate `.rst` files ([#118]).
+- Changed autodoc to document a variable inside a class as `lua:attribute` instead of
+  `lua:data`. Functions already work this way: inside a class, autodoc documents them as
+  `lua:method` or `lua:staticmethod` instead of `lua:function`. A `:lua:data:` reference
+  to such a variable now warns about an unexpected type; use `:lua:attr:`, or set the
+  variable's doctype to `data`.
 - Deprecated `lua_ls_apidoc_format` and `format` in `lua_ls_apidoc_roots`; `"md"` now sets
   `lua_ls_docstring_syntax = "md"` when it's unset ([#118]).
 - Fixed headings in MyST comments on MyST pages ending up outside of the object's

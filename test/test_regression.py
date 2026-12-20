@@ -133,6 +133,43 @@ def test_autodoc_regression(app, src, messages, file_regression):
         assert message in warning
 
 
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pytest.param(
+            "luals",
+            marks=[
+                pytest.mark.sphinx("html", testroot="autodoc"),
+                pytest.mark.test_params(shared_result="test_autodoc_regression"),
+            ],
+        ),
+        pytest.param(
+            "emmylua",
+            marks=[
+                pytest.mark.sphinx("html", testroot="autodoc-emmylua"),
+                pytest.mark.test_params(
+                    shared_result="test_autodoc_regression_emmylua"
+                ),
+            ],
+        ),
+    ],
+)
+def test_class_data_is_attribute(app, backend):
+    app.build()
+    path = pathlib.Path(app.outdir) / "src/object_types.html"
+    soup = BeautifulSoup(path.read_text("utf8"), "html.parser")
+
+    def objtype(fullname: str) -> list[str]:
+        dt = soup.find(id=f"lua-{fullname}")
+        assert dt
+        assert dt.parent
+        return dt.parent.attrs["class"]  # type: ignore
+
+    assert objtype("object_types.class_members.data") == ["lua", "attribute"]
+    assert objtype("object_types.data_simple") == ["lua", "data"]
+    assert objtype("object_types.table_nested.table_data") == ["lua", "data"]
+
+
 @pytest.mark.sphinx("html", testroot="autodoc-emmylua")
 @pytest.mark.test_params(shared_result="test_autodoc_regression_emmylua")
 @pytest.mark.parametrize(

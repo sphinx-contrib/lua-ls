@@ -371,13 +371,15 @@ class AutodocUtilsMixin(sphinx_lua_ls.domain.LuaContextManagerMixin):
         doctype_override: str | None = None,
         signature_override: list[str] | None = None,
     ):
+        if doctype := doctype_override or root.parsed_doctype:
+            objtype = doctype
+        elif self.parent and self.parent.kind == Kind.Class:
+            objtype = "attribute"
+        else:
+            objtype = "data"
+
         return self._create_directive(
-            name,
-            LuaData,
-            "lua:" + (doctype_override or root.parsed_doctype or "data"),
-            root,
-            top_level,
-            signature_override,
+            name, LuaData, "lua:" + objtype, root, top_level, signature_override
         ).run()
 
     def _render_function(
