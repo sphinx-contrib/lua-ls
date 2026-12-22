@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-22
+
 - Added `lua_ls_docstring_syntax` that parses all Lua comments as RST or MyST regardless
   of the page that includes them, and `myst` extra that installs a supported MyST version
   ([#118]).
@@ -18,10 +20,10 @@
   description ([#118]).
 - Fixed `@see` links from LuaLs in MyST comments ([#118]).
 - Fixed `Class:method(...)` signatures in function and method directives being read as
-  `Class` with return type `method(...)`; they now document `Class.method`.
-  `lua:method` and `lua:classmethod` add `self` as the first parameter,
-  `lua:function` and `lua:staticmethod` warn about the colon. `lua:autoobject` and
-  function `lua:auto*` directives accept such names as well.
+  `Class` with return type `method(...)`; they now document `Class.method`. `lua:method`
+  and `lua:classmethod` add `self` as the first parameter, `lua:function` and
+  `lua:staticmethod` warn about the colon. `lua:autoobject` and function `lua:auto*`
+  directives accept such names as well.
 - Fixed `lua:auto*` directives crashing the build on incorrect object names.
 
 ## [3.13.0] - 2026-12-12
@@ -352,6 +354,7 @@ Initial release.
 [3.12.0]: https://github.com/sphinx-contrib/lua-ls/compare/v3.11.0...v3.12.0
 [3.12.1]: https://github.com/sphinx-contrib/lua-ls/compare/v3.12.0...v3.12.1
 [3.13.0]: https://github.com/sphinx-contrib/lua-ls/compare/v3.12.1...v3.13.0
+[3.14.0]: https://github.com/sphinx-contrib/lua-ls/compare/v3.13.0...v3.14.0
 [3.2.0]: https://github.com/sphinx-contrib/lua-ls/compare/v3.1.0...v3.2.0
 [3.3.0]: https://github.com/sphinx-contrib/lua-ls/compare/v3.2.0...v3.3.0
 [3.4.0]: https://github.com/sphinx-contrib/lua-ls/compare/v3.3.0...v3.4.0
@@ -368,4 +371,4 @@ Initial release.
 [@vlazed]: https://github.com/vlazed
 [emmylua]: https://github.com/EmmyLuaLs/emmylua-analyzer-rust/
 [luals#3301]: https://github.com/LuaLS/lua-language-server/issues/3301
-[unreleased]: https://github.com/sphinx-contrib/lua-ls/compare/v3.13.0...HEAD
+[unreleased]: https://github.com/sphinx-contrib/lua-ls/compare/v3.14.0...HEAD
